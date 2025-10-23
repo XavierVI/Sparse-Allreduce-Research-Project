@@ -14,14 +14,13 @@ def generate_random_sparse_tensor(size, num_nonzero):
 
 """ Built in "Sparse All-Reduce" example."""
 def run(rank, size):
-    """ Simple collective communication."""
+    """ Simple collective communication. This will be our baseline."""
     group = dist.new_group([0, 1])
     tensor_size = (100, 100)
     num_nonzero = 10
 
     # Create sparse COO tensor
-    tensor = generate_random_sparse_tensor(tensor_size, num_nonzero)
-    tensor = tensor.coalesce()
+    tensor = generate_random_sparse_tensor(tensor_size, num_nonzero).coalesce()
     
     print(f'Rank {rank} sparse tensor before all_reduce:')
     print(f'  Number of non-zero elements: {tensor._nnz()}')
@@ -32,6 +31,18 @@ def run(rank, size):
     
     print(f'Rank {rank} sparse tensor after all_reduce:')
     print(f'  Values: {tensor.values()}')
+
+
+
+
+def sparse_allreduce():
+    """
+    This will be the actual implementation of sparse all-reduce.
+    The goal is to out perform the built-in version above.
+
+    Especially for GPUs.
+    """
+    pass
 
 
 def init_process(rank, size, fn, backend='gloo'):
