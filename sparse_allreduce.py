@@ -1,9 +1,12 @@
 import os
-import sys
+import argparse
+
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
+def test(rank, size):
+    print(f"Hello from rank {rank} out of {size} processes")
 
 def generate_random_sparse_tensor(size, num_nonzero):
     """Generate a random sparse COO tensor."""
@@ -31,6 +34,53 @@ def gloo_sparse_allreduce(rank, size, device):
     
     print(f'Rank {rank} sparse tensor after all_reduce:')
     print(f'  Values: {tensor.values()}')
+
+
+def naive_sparse_allreduce(rank, size, tensor):
+    """ Naive implementation of sparse all-reduce using send/recv."""
+    # Perform naive all-reduce
+    send_buf = tensor.values().clone()
+    recv_buf = torch.zeros_like(tensor.shape)
+
+    # receive from all other ranks
+    if rank == 0:
+        for r in range(1, size):
+            dist.recv(recv_buf, src=r)
+            send_buf += recv_buf
+
+    else:
+        dist.send(send_buf, dst=0)
+
+    tensor.values().copy_(recv_buf)
+
+    if rank == 0:
+        print(f'Rank {rank} sparse tensor after all_reduce:')
+        print(f'  Values: {tensor.values()}')
+
+
+def ring_allreduce(send, recv):
+   rank = dist.get_rank()
+   size = dist.get_world_size()
+   send_buff = send.clone()
+   recv_buff = send.clone()
+   accum = send.clone()
+
+   left = ((rank - 1) + size) % size
+   right = (rank + 1) % size
+
+   for i in range(size - 1):
+       if i % 2 == 0:
+           # Send send_buff
+           send_req = dist.isend(send_buff, right)
+           dist.recv(recv_buff, left)
+           accum[:] += recv_buff[:]
+       else:
+           # Send recv_buff
+           send_req = dist.isend(recv_buff, right)
+           dist.recv(send_buff, left)
+           accum[:] += send_buff[:]
+       send_req.wait()
+   recv[:] = accum[:]
 
 
 
@@ -76,36 +126,65 @@ def sparse_allreduce(rank, world_size, device):
 
 def init_process(rank, size, fn, backend='gloo'):
     """ Initialize the distributed environment. """
-    os.environ['MASTER_ADDR'] = '127.0.0.1'
-    os.environ['MASTER_PORT'] = '29500'
     device = torch.device('cuda'
         if backend == 'nccl' and torch.cuda.is_available()
         else 'cpu')
+
+    # set address and port
+    if 'MASTER_ADDR' not in os.environ:
+        os.environ['MASTER_ADDR'] = 'localhost'
+    
+    if 'MASTER_PORT' not in os.environ:
+        os.environ['MASTER_PORT'] = '9090'
+
     print(f'Rank {rank} using device {device}')
-    dist.init_process_group(backend, rank=rank, world_size=size)
-    fn(rank, size, device)
+
+    dist.init_process_group(
+        backend,
+        rank=rank,
+        world_size=size
+    )
+    
+    fn(rank, size)
+
+    dist.destroy_process_group()
 
 
-if __name__ == "__main__":
-    world_size = 2
+def main():
+    parser = argparse.ArgumentParser(
+        description='Sparse All-Reduce Implementations')
+
+    parser.add_argument('--backend', type=str, default='gloo',
+                        choices=['nccl', 'gloo'],
+                        help='Distributed backend (default: gloo)')
+    parser.add_argument('--world-size', type=int, default=2,
+                        help='Number of processes to launch (default: 2)')
+    args = parser.parse_args()
+
     processes = []
 
     # Set the start method to spawn for cleaner
     # multiprocessing
     mp.set_start_method("spawn")
 
-    for rank in range(world_size):
+    # spawn processes
+    for rank in range(args.world_size):
         p = mp.Process(
             target=init_process,
             args=(
                 rank,
-                world_size,
-                sparse_allreduce,
-                'nccl'
+                args.world_size,
+                test,
+                args.backend
             )
         )
         p.start()
         processes.append(p)
 
+    # wait for all to finish
     for p in processes:
         p.join()
+
+
+if __name__ == "__main__":
+   main()
