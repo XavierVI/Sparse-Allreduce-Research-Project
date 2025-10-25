@@ -36,26 +36,112 @@ def gloo_sparse_allreduce(rank, size, device):
     print(f'  Values: {tensor.values()}')
 
 
-def naive_sparse_allreduce(rank, size, tensor):
-    """ Naive implementation of sparse all-reduce using send/recv."""
-    # Perform naive all-reduce
-    send_buf = tensor.values().clone()
-    recv_buf = torch.zeros_like(tensor.shape)
+def add_sparse_tensors(T1_indices, T1_values, T2_indices, T2_values):
+    T_dict = {}
+
+    for row, col, val in zip(T1_indices[0], T1_indices[1], T1_values):
+        if (row.item(), col.item()) in T_dict:
+            T_dict[(row.item(), col.item())] += val.item()
+        
+        else:
+            T_dict[(row.item(), col.item())] = val.item()
+
+    for row, col, val in zip(T2_indices[0], T2_indices[1], T2_values):
+        if (row.item(), col.item()) in T_dict:
+            T_dict[(row.item(), col.item())] += val.item()
+        
+        else:
+            T_dict[(row.item(), col.item())] = val.item()
+
+    # Create new sparse tensors from the dictionary
+    new_indices = torch.tensor(list(T_dict.keys()), dtype=torch.int64).t()
+    new_values = torch.tensor(list(T_dict.values()), dtype=torch.float32)
+
+    return new_indices, new_values
+
+
+def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor):    
+    indices_send_buf = sparse_tensor.indices().clone()
+    values_send_buf = sparse_tensor.values().clone()
+    
+    indices_recv_buf = torch.zeros(sparse_tensor.indices().shape, dtype=torch.int64)
+    values_recv_buf = torch.zeros(sparse_tensor.values().shape, dtype=torch.float32)
 
     # receive from all other ranks
     if rank == 0:
         for r in range(1, size):
-            dist.recv(recv_buf, src=r)
-            send_buf += recv_buf
+            dist.recv(indices_recv_buf, src=r)
+            dist.recv(values_recv_buf, src=r)
+
+            # new_indices, new_values = add_sparse_tensors(
+            #     indices_send_buf,
+            #     values_send_buf,
+            #     indices_recv_buf,
+            #     values_recv_buf
+            # )
+
+            T_send_buf = torch.sparse_coo_tensor(
+                indices_send_buf,
+                values_send_buf,
+                size=sparse_tensor.size()
+            ).coalesce()
+
+            tmp = torch.sparse_coo_tensor(
+                indices_recv_buf,
+                values_recv_buf,
+                size=sparse_tensor.size()
+            ).coalesce()
+
+            T_send_buf = T_send_buf + tmp
+            T_send_buf = T_send_buf.coalesce()
+
+            indices_send_buf = T_send_buf.indices()
+            values_send_buf = T_send_buf.values()
 
     else:
-        dist.send(send_buf, dst=0)
+        dist.send(indices_send_buf, dst=0)
+        dist.send(values_send_buf, dst=0)
 
-    tensor.values().copy_(recv_buf)
+    print(f"{rank}: combined indices {indices_send_buf}")
 
+    # send the size of the data to all ranks
+    indices_shape = torch.Tensor([indices_send_buf.shape[0], indices_send_buf.shape[1]])
+    values_shape = torch.Tensor([values_send_buf.shape[0]])
+
+    print(f"{rank}: indices shape {indices_shape}")
+    print(f"{rank}: values shape {values_shape}")
+
+    # avg. the result
     if rank == 0:
-        print(f'Rank {rank} sparse tensor after all_reduce:')
-        print(f'  Values: {tensor.values()}')
+        values_send_buf /= size
+
+        # send the size of the data to all ranks
+        for r in range(1, size):
+            dist.send(indices_shape, dst=r)
+            dist.send(values_shape, dst=r)
+
+    else:
+        dist.recv(indices_shape, src=0)
+        dist.recv(values_shape, src=0)
+        # recreate the buffers with the correct shape
+        indices_send_buf = torch.zeros(
+            size=(int(indices_shape[0].item()), int(indices_shape[1].item())),
+            dtype=torch.int64
+        )
+        values_send_buf = torch.zeros(
+            size=(int(values_shape[0].item()),),
+            dtype=torch.float32
+        )    
+
+    # broadcast the result to all ranks
+    dist.broadcast(indices_send_buf, src=0)
+    dist.broadcast(values_send_buf, src=0)
+
+    return torch.sparse_coo_tensor(
+        indices_send_buf,
+        values_send_buf,
+        size=sparse_tensor.size()
+    ).coalesce()
 
 
 def ring_allreduce(send, recv):
@@ -94,7 +180,8 @@ def sparse_allreduce(rank, world_size, device):
     """
     n = 100
     # coalesce to remove duplicate indices
-    tensor = generate_random_sparse_tensor((n, n), 10).to(device)
+    # tensor = generate_random_sparse_tensor((n, n), 10).to(device)
+    tensor = torch.randn(n, n)
 
     # perform an allgather for the sparse tensors (COO format)
     indices_buf = [
@@ -130,6 +217,8 @@ def init_process(rank, size, fn, backend='gloo'):
         if backend == 'nccl' and torch.cuda.is_available()
         else 'cpu')
 
+    sparse_tensor = generate_random_sparse_tensor((100, 100), 10).to(device)
+
     # set address and port
     if 'MASTER_ADDR' not in os.environ:
         os.environ['MASTER_ADDR'] = 'localhost'
@@ -145,7 +234,9 @@ def init_process(rank, size, fn, backend='gloo'):
         world_size=size
     )
     
-    fn(rank, size)
+    reduced_tensor = fn(rank, size, sparse_tensor)
+
+    # print(f'Rank {rank} reduced tensor: {reduced_tensor}')
 
     dist.destroy_process_group()
 
@@ -174,7 +265,7 @@ def main():
             args=(
                 rank,
                 args.world_size,
-                test,
+                basic_sparse_allreduce,
                 args.backend
             )
         )
