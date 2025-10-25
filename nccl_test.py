@@ -6,6 +6,20 @@ import torch.distributed as dist
 import torch.multiprocessing as mp
 import socket
 
+
+def ptp(rank, size):
+    # group = dist.new_group([0, 1])
+    tensor = torch.randn(100, 100)
+
+    recv_tensor = torch.zeros(tensor.indices().shape)
+
+    if rank == 0:
+        dist.recv(tensor.indices(), src=1)
+
+    else:
+        dist.send(recv_tensor, dst=0)
+        print(f'Rank {rank} received tensor: {recv_tensor}')
+
 def main():
     parser = argparse.ArgumentParser(
         description='Sparse All-Reduce Example')
