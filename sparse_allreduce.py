@@ -116,6 +116,74 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor):
     ).coalesce()
 
 
+
+def ring_allreduce(rank, size, send: torch.sparse_coo_tensor, recv: torch.sparse_coo_tensor):
+    """
+    Ring All-Reduce implementation for sparse COO tensors.
+    
+    @param rank: The rank of the current process.
+    @param size: The total number of processes.
+    @param send: The sparse tensor to be sent.
+    @param recv: The sparse tensor to be received.
+        This will hold the final reduced result.
+    """
+    indices_send_buff = send.indices().clone()
+    values_send_buff = send.values().clone()
+
+    indices_recv_buff = recv.indices().clone()
+    values_recv_buff = recv.values().clone()
+
+    reduced_tensor = send.clone()
+
+    left = ((rank - 1) + size) % size
+    right = (rank + 1) % size
+
+    for i in range(size - 1):
+        if i % 2 == 0:
+            indices_send_req = dist.isend(indices_send_buff, right)
+            values_send_req = dist.isend(values_send_buff, right)
+
+            dist.recv(indices_recv_buff, left)
+            dist.recv(values_recv_buff, left)
+
+            tmp = torch.sparse_coo_tensor(
+                indices_recv_buff,
+                values_recv_buff,
+                size=reduced_tensor.size()
+            ).coalesce()
+
+            reduced_tensor += tmp
+            reduced_tensor = reduced_tensor.coalesce()  
+
+        else:
+            indices_send_req = dist.isend(indices_recv_buff, right)
+            values_send_req = dist.isend(values_recv_buff, right)
+            dist.recv(indices_send_buff, left)
+            dist.recv(values_send_buff, left)
+           
+            tmp = torch.sparse_coo_tensor(
+               indices_send_buff,
+               values_send_buff,
+               size=reduced_tensor.size()
+            ).coalesce()
+
+            reduced_tensor += tmp
+            reduced_tensor = reduced_tensor.coalesce()
+
+        indices_send_req.wait()
+        values_send_req.wait()
+
+    # avg. the result
+    avg_values = reduced_tensor.values() / size
+
+    # copy to recv tensor
+    return torch.sparse_coo_tensor(
+        reduced_tensor.indices(),
+        avg_values,
+        size=reduced_tensor.size()
+    ).coalesce()
+
+
 def init_process(rank, size, fn, backend='gloo'):
     """ Initialize the distributed environment. """
     device = torch.device('cuda'
@@ -139,9 +207,12 @@ def init_process(rank, size, fn, backend='gloo'):
         world_size=size
     )
     
-    reduced_tensor = fn(rank, size, sparse_tensor)
+    # reduced_tensor = fn(rank, size, sparse_tensor)
+    send = sparse_tensor.clone()
+    recv = sparse_tensor.clone()
+    sparse_tensor = fn(rank, size, send, recv)
 
-    # print(f'Rank {rank} reduced tensor: {reduced_tensor}')
+    print(f'Rank {rank} reduced tensor: {sparse_tensor}')
 
     dist.destroy_process_group()
 
@@ -155,6 +226,12 @@ def main():
                         help='Distributed backend (default: gloo)')
     parser.add_argument('--world-size', type=int, default=2,
                         help='Number of processes to launch (default: 2)')
+
+    parser.add_argument('--tensor-size', type=int, default=100,
+                        help='Size of the square sparse tensor (default: 100)')
+    parser.add_argument('--nnz', type=int, default=10,
+                        help='Number of non-zero elements in the sparse tensor (default: 10)')
+
     args = parser.parse_args()
 
     processes = []
@@ -170,7 +247,7 @@ def main():
             args=(
                 rank,
                 args.world_size,
-                basic_sparse_allreduce,
+                ring_allreduce,
                 args.backend
             )
         )
