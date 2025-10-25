@@ -6,19 +6,20 @@ import torch.distributed as dist
 import torch.multiprocessing as mp
 
 from src.sparse_allreduce_algorithms import *
-
+from utils.profiler import init_profiler, stop_profiler
 
 def test(rank, size):
     print(f"Hello from rank {rank} out of {size} processes")
 
 
-def init_process(rank, size, fn, backend='gloo'):
+def init_process(rank, size, fn, args):
     """ Initialize the distributed environment. """
+    profiler = None
     device = torch.device('cuda'
-        if backend == 'nccl' and torch.cuda.is_available()
+        if args.backend == 'nccl' and torch.cuda.is_available()
         else 'cpu')
 
-    sparse_tensor = generate_random_sparse_tensor((100, 100), 10).to(device)
+    sparse_tensor = generate_random_sparse_tensor((100 * 1_000_000, 100 * 1_000_000), 100 * 1_000).to(device)
 
     # set address and port
     if 'MASTER_ADDR' not in os.environ:
@@ -29,8 +30,12 @@ def init_process(rank, size, fn, backend='gloo'):
 
     print(f'Rank {rank} using device {device}')
 
+    if args.profile:
+        profiler = init_profiler()
+        print(f'Rank {rank} enabled profiler')
+
     dist.init_process_group(
-        backend,
+        args.backend,
         rank=rank,
         world_size=size
     )
@@ -41,6 +46,9 @@ def init_process(rank, size, fn, backend='gloo'):
     sparse_tensor = fn(rank, size, send, recv)
 
     print(f'Rank {rank} reduced tensor: {sparse_tensor}')
+
+    if args.profile:
+        stop_profiler(profiler, f'profiler_rank_{rank}.prof')
 
     dist.destroy_process_group()
 
@@ -60,6 +68,9 @@ def main():
     parser.add_argument('--nnz', type=int, default=10,
                         help='Number of non-zero elements in the sparse tensor (default: 10)')
 
+    parser.add_argument('--profile', action='store_true',
+                        help='Enable profiling of the all-reduce operation')
+
     args = parser.parse_args()
 
     processes = []
@@ -76,7 +87,7 @@ def main():
                 rank,
                 args.world_size,
                 ring_allreduce,
-                args.backend
+                args
             )
         )
         p.start()
