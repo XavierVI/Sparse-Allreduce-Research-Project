@@ -31,7 +31,7 @@ def gloo_sparse_allreduce(rank, size, device):
     dist.all_reduce(tensor, op=dist.ReduceOp.SUM, group=group)
 
 
-def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor):
+def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, recv_buff: torch.sparse_coo_tensor = None):
     """
     This function implements a basic sparse all-reduce using point-to-point
     communication. It gathers sparse tensors from all ranks to rank 0, performs
@@ -41,6 +41,8 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor):
     @param size: The total number of processes.
     @param sparse_tensor: The sparse tensor to be reduced. We will assume
                     they are the same size across all ranks.
+    @param recv_buff: only added so functions have the same signature.
+    @return: The reduced sparse tensor.
     """
     T_send_buf = sparse_tensor.clone()
 

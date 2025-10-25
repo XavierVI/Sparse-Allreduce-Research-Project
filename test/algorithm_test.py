@@ -8,7 +8,7 @@ import torch.multiprocessing as mp
 from sparse_allreduce import *
 
 
-def test_basic_sparse_allreduce_correctness(rank, size, test_tensor):
+def test_basic_sparse_allreduce_correctness(rank, size, test_tensor, fn=basic_sparse_allreduce):
     """
     Test that basic_sparse_allreduce produces correct sum across ranks.
     Each rank gets the same test tensor, so the result should be tensor * size.
@@ -22,7 +22,9 @@ def test_basic_sparse_allreduce_correctness(rank, size, test_tensor):
     sparse_tensor = test_tensor.clone()
     
     # Perform allreduce
-    result = basic_sparse_allreduce(rank, size, sparse_tensor)
+    send_buff = sparse_tensor.clone()
+    recv_buff = sparse_tensor.clone()
+    result = fn(rank, size, send_buff, recv_buff)
     
     # Expected result: sum of all ranks' tensors
     # Since all ranks have the same tensor, expected = tensor * size
@@ -72,7 +74,7 @@ def test_sparse_allreduce_preserves_sparsity(rank, size, test_tensor):
     dist.destroy_process_group()
 
 
-def test_sparse_allreduce_different_values(rank, size):
+def test_sparse_allreduce_different_values(rank, size, fn=basic_sparse_allreduce):
     """
     Test allreduce with different values per rank.
     Each rank has different values but same sparse structure.
@@ -87,7 +89,9 @@ def test_sparse_allreduce_different_values(rank, size):
     values = torch.ones(3, dtype=torch.float32) * (rank + 1)  # rank 0: [1,1,1], rank 1: [2,2,2]
     sparse_tensor = torch.sparse_coo_tensor(indices, values, (10, 10)).coalesce()
     
-    result = basic_sparse_allreduce(rank, size, sparse_tensor)
+    send_buff = sparse_tensor.clone()
+    recv_buff = sparse_tensor.clone()
+    result = fn(rank, size, send_buff, recv_buff)
     
     if rank == 0:
         print(f"\n=== Test: different values per rank ===")
@@ -160,7 +164,7 @@ if __name__ == "__main__":
     
     # Test 1: Correctness with 2 processes
     print("=" * 60)
-    run_test(test_basic_sparse_allreduce_correctness, 2, test_tensor)
+    run_test(test_basic_sparse_allreduce_correctness, 2, test_tensor, ring_allreduce)
     
     # Test 2: Sparsity preservation (may be used in the future)
     # print("\n" + "=" * 60)
@@ -168,7 +172,7 @@ if __name__ == "__main__":
     
     # Test 3: Different values per rank
     print("\n" + "=" * 60)
-    run_test(test_sparse_allreduce_different_values, 2)
+    run_test(test_sparse_allreduce_different_values, 2, ring_allreduce)
     
     # Test 4: Identity test (single process)
     # print("\n" + "=" * 60)
