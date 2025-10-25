@@ -1,6 +1,14 @@
 import torch
 import torch.distributed as dist
 
+"""
+This file contains various sparse all-reduce algorithms
+designed around PyTorch's sparse tensors and distributed API.
+
+NOTE: All of these implementations do not average the reduced
+tensor. This is intended to be done during the training step in SGD,
+rather than in the all-reduce itself (see Ok-Topk paper as a reference).
+"""
 
 def generate_random_sparse_tensor(size, num_nonzero):
     """Generate a random sparse COO tensor."""
@@ -76,9 +84,6 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor):
 
     # prepare to broadcast the result
     if rank == 0:
-        # avg. the result
-        values_send_buf /= size
-
         # send the size of the shape of the reduced tensor to all ranks
         for r in range(1, size):
             dist.send(indices_shape, dst=r)
@@ -168,12 +173,5 @@ def ring_allreduce(rank, size, send: torch.sparse_coo_tensor, recv: torch.sparse
         indices_send_req.wait()
         values_send_req.wait()
 
-    # avg. the result
-    avg_values = reduced_tensor.values() / size
-
     # copy to recv tensor
-    return torch.sparse_coo_tensor(
-        reduced_tensor.indices(),
-        avg_values,
-        size=reduced_tensor.size()
-    ).coalesce()
+    return reduced_tensor
