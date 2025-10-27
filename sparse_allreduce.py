@@ -58,7 +58,7 @@ def main():
         description='Sparse All-Reduce Implementations')
 
     parser.add_argument('--backend', type=str, default='gloo',
-                        choices=['nccl', 'gloo'],
+                        choices=['nccl', 'gloo', 'mpi'],
                         help='Distributed backend (default: gloo)')
     parser.add_argument('--world-size', type=int, default=2,
                         help='Number of processes to launch (default: 2)')
