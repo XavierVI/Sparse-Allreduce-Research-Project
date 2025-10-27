@@ -31,7 +31,10 @@ def gloo_sparse_allreduce(rank, size, device):
     dist.all_reduce(tensor, op=dist.ReduceOp.SUM, group=group)
 
 
-def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, recv_buff: torch.sparse_coo_tensor = None):
+def basic_sparse_allreduce(
+    rank, size,
+    sparse_tensor: torch.sparse_coo_tensor, recv_buff: torch.sparse_coo_tensor = None,
+    device='cpu'):
     """
     This function implements a basic sparse all-reduce using point-to-point
     communication. It gathers sparse tensors from all ranks to rank 0, performs
@@ -42,6 +45,7 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, r
     @param sparse_tensor: The sparse tensor to be reduced. We will assume
                     they are the same size across all ranks.
     @param recv_buff: only added so functions have the same signature.
+    @param device: The device to perform the operations on.
     @return: The reduced sparse tensor.
     """
     T_send_buf = sparse_tensor.clone()
@@ -50,9 +54,15 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, r
     values_send_buf = sparse_tensor.values().clone()
 
     indices_recv_buf = torch.zeros(
-        sparse_tensor.indices().shape, dtype=torch.int64)
+        sparse_tensor.indices().shape,
+        dtype=torch.int64,
+        device=device    
+    )
     values_recv_buf = torch.zeros(
-        sparse_tensor.values().shape, dtype=torch.float32)
+        sparse_tensor.values().shape,
+        dtype=torch.float32,
+        device=device
+    )
 
     # receive from all other ranks
     if rank == 0:
@@ -65,7 +75,8 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, r
             tmp = torch.sparse_coo_tensor(
                 indices_recv_buf,
                 values_recv_buf,
-                size=sparse_tensor.size()
+                size=sparse_tensor.size(),
+                device=device
             ).coalesce()
 
             # perform the reduction
@@ -80,9 +91,9 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, r
 
     indices_shape = torch.Tensor(
         [T_send_buf.indices().shape[0],
-         T_send_buf.indices().shape[1]]
-    )
-    values_shape = torch.Tensor([T_send_buf.values().shape[0]])
+         T_send_buf.indices().shape[1]],
+    ).to(device)
+    values_shape = torch.Tensor([T_send_buf.values().shape[0]]).to(device)
 
     # prepare to broadcast the result
     if rank == 0:
@@ -101,11 +112,13 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, r
         # recreate the buffers with the correct shape
         indices_send_buf = torch.zeros(
             size=(int(indices_shape[0].item()), int(indices_shape[1].item())),
-            dtype=torch.int64
+            dtype=torch.int64,
+            device=device
         )
         values_send_buf = torch.zeros(
             size=(int(values_shape[0].item()),),
-            dtype=torch.float32
+            dtype=torch.float32,
+            device=device
         )
 
     # broadcast the result to all ranks
@@ -115,7 +128,8 @@ def basic_sparse_allreduce(rank, size, sparse_tensor: torch.sparse_coo_tensor, r
     return torch.sparse_coo_tensor(
         indices_send_buf,
         values_send_buf,
-        size=sparse_tensor.size()
+        size=sparse_tensor.size(),
+        device=device
     ).coalesce()
 
 
