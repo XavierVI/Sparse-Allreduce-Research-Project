@@ -19,7 +19,12 @@ def generate_random_sparse_tensor(size, num_nonzero):
 
 def gloo_sparse_allreduce(rank, size, device):
     """
-    Built in "Sparse All-Reduce" example. (Only for CPU tensors with Gloo)
+    Built in "Sparse All-Reduce" example. (Only for CPU tensors with Gloo).
+
+    The underlying implementation is: for each rank
+    1. figure out the nnz for all other tensors
+    2. perform an all-gather to collect all indices and values
+    3. locally add the sparse tensors together
     """
     group = dist.new_group([0, 1])
     tensor_size = (100, 100)
@@ -142,6 +147,67 @@ def ring_allreduce(rank, size, send: torch.sparse_coo_tensor, recv: torch.sparse
     @param send: The sparse tensor to be sent.
     @param recv: The sparse tensor to be received.
         This will hold the final reduced result.
+    """
+    indices_send_buff = send.indices().clone()
+    values_send_buff = send.values().clone()
+
+    indices_recv_buff = recv.indices().clone()
+    values_recv_buff = recv.values().clone()
+
+    reduced_tensor = send.clone()
+
+    left = ((rank - 1) + size) % size
+    right = (rank + 1) % size
+
+    for i in range(size - 1):
+        if i % 2 == 0:
+            indices_send_req = dist.isend(indices_send_buff, right)
+            values_send_req = dist.isend(values_send_buff, right)
+
+            dist.recv(indices_recv_buff, left)
+            dist.recv(values_recv_buff, left)
+
+            tmp = torch.sparse_coo_tensor(
+                indices_recv_buff,
+                values_recv_buff,
+                size=reduced_tensor.size()
+            ).coalesce()
+
+            reduced_tensor += tmp
+            reduced_tensor = reduced_tensor.coalesce()
+
+        else:
+            indices_send_req = dist.isend(indices_recv_buff, right)
+            values_send_req = dist.isend(values_recv_buff, right)
+            dist.recv(indices_send_buff, left)
+            dist.recv(values_send_buff, left)
+
+            tmp = torch.sparse_coo_tensor(
+                indices_send_buff,
+                values_send_buff,
+                size=reduced_tensor.size()
+            ).coalesce()
+
+            reduced_tensor += tmp
+            reduced_tensor = reduced_tensor.coalesce()
+
+        indices_send_req.wait()
+        values_send_req.wait()
+
+    # copy to recv tensor
+    return reduced_tensor
+
+
+
+def ring_allreduce_chunks(rank, size,
+    send: torch.sparse_coo_tensor, recv: torch.sparse_coo_tensor,
+    device: torch.device):
+    """
+    This implementation uses scatter-reduce from
+    - https://andrew.gibiansky.com/blog/machine-learning/baidu-allreduce/
+
+    The size of a chunk is nnz / world_size. Cases like this are where
+    load balancing could be useful.
     """
     indices_send_buff = send.indices().clone()
     values_send_buff = send.values().clone()
