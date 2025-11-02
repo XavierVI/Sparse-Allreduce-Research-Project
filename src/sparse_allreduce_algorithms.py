@@ -258,4 +258,22 @@ def ring_allreduce_chunks(rank, size,
 
     # TODO: implement all-gather phase to collect reduced chunks
 
+    chunk_idx = rank + 1 % size
+    for i in range(size - 1): 
+        # send the chunk to the right rank
+        indices_send_req = dist.isend(indices_send_buff[chunk_idx], right)
+        values_send_req = dist.isend(values_send_buff[chunk_idx], right)
+
+        # receive a chunk from the left rank
+        dist.recv(indices_recv_buff[chunk_idx], left)
+        dist.recv(values_recv_buff[chunk_idx], left)
+
+        # update chunk index
+        chunk_idx = (chunk_idx - 1 + size) % size
+
+        # wait for sends to complete before next iteration
+        indices_send_req.wait()
+        values_send_req.wait()
+
+
     return reduced_tensor
