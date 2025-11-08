@@ -29,6 +29,10 @@ def main():
                         help='Distributed backend (default: nccl)')
     parser.add_argument('--alg', type=str, default='basic',
                         choices=['gloo', 'basic', 'ring'],)
+    parser.add_argument('--size', type=int, default=100_000_000,
+                        help='Size of the tensor (default: 100,000,000)')
+    parser.add_argument('--sparsity', type=int, default=99,
+                        help='Sparsity percentage (num of zero elements / total elements) (default: 99)')
 
     args = parser.parse_args()
 
@@ -69,7 +73,11 @@ def main():
     print(f"Number of GPUs: {n_gpus} on host {hostname}")
 
     #### Create a random sparse tensor
-    sparse_tensor = generate_random_sparse_tensor((100 * 1_000_000, 100 * 1_000_000), 100 * 1_000).to(device)
+    # by default, the tensor will be will be
+    sparse_tensor = generate_random_sparse_tensor(
+        (args.size, args.size),
+        args.size * ((100 - args.sparsity) / 100)
+    ).to(device)
 
     send = sparse_tensor.clone()
     recv = sparse_tensor.clone()
@@ -91,7 +99,8 @@ def main():
     print(profiler.key_averages())
     
 
-    # save_torch_profile(profiler, f"ring_allreduce_profile_rank_{rank}.json")
+    save_torch_profile(profiler, use_cuda=(device.type == 'cuda'),
+        filename=f"sparse_allreduce_profile_rank_{rank}.txt")
 
     # Basically MPI finalize
     dist.destroy_process_group()

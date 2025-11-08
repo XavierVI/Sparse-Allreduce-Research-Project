@@ -66,7 +66,7 @@ def init_torch_profiler(use_cuda=False, profile_memory=False):
     )
 
 
-def save_torch_profile(prof, filename="torch_profile.txt"):
+def save_torch_profile(prof, use_cuda=False, filename="torch_profile.txt"):
     """
     Save PyTorch profiler results to a file.
 
@@ -76,7 +76,7 @@ def save_torch_profile(prof, filename="torch_profile.txt"):
     # Save as text
     with open(filename, 'w') as f:
         f.write(prof.key_averages().table(
-            sort_by="cpu_time_total", 
+            sort_by="cuda_time_total" if use_cuda else "cpu_time_total",
             row_limit=50
         ))
     print(f"PyTorch profile saved to {filename}")
@@ -99,7 +99,8 @@ def profile_function(func, *args, use_cuda=False, profile_memory=False, **kwargs
         save_torch_profile(prof, "allreduce_profile.json")
     """
     with init_torch_profiler(use_cuda=use_cuda, profile_memory=profile_memory) as prof:
-        result = func(*args, **kwargs)
+        with record_function(func.__name__):
+            result = func(*args, **kwargs)
     
     return result, prof
 
