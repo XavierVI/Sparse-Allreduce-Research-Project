@@ -76,11 +76,19 @@ def main():
     # by default, the tensor will be will be
     sparse_tensor = generate_random_sparse_tensor(
         (args.size, args.size),
-        args.size * ((100 - args.sparsity) / 100)
+        int(args.size * ((100 - args.sparsity) / 100))
     ).to(device)
 
     send = sparse_tensor.clone()
     recv = sparse_tensor.clone()
+
+    # Warm-up runs
+    for _ in range(10):
+        function(rank, world_size, send, recv, device=device)
+        if device.type == 'cuda':
+            torch.cuda.synchronize()
+        dist.barrier()
+
 
     # result = basic_sparse_allreduce(rank, world_size, send, recv, device)
     result, profiler = profile_function(
@@ -100,7 +108,7 @@ def main():
     
 
     save_torch_profile(profiler, use_cuda=(device.type == 'cuda'),
-        filename=f"sparse_allreduce_profile_rank_{rank}.txt")
+        filename=f"sparse_allreduce_profile_rank_{rank}_{device.type}_world-size_{world_size}.txt")
 
     # Basically MPI finalize
     dist.destroy_process_group()

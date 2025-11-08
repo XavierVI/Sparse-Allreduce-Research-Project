@@ -1,9 +1,9 @@
 import cProfile
 import pstats
-import io
 import os
 
 import torch
+import torch.distributed as dist
 from torch.profiler import profile, ProfilerActivity, record_function
 
 """
@@ -66,7 +66,7 @@ def init_torch_profiler(use_cuda=False, profile_memory=False):
     )
 
 
-def save_torch_profile(prof, use_cuda=False, filename="torch_profile.txt"):
+def save_torch_profile(prof, use_cuda=False, filename="torch_profile.txt", rows=20):
     """
     Save PyTorch profiler results to a file.
 
@@ -77,7 +77,7 @@ def save_torch_profile(prof, use_cuda=False, filename="torch_profile.txt"):
     with open(filename, 'w') as f:
         f.write(prof.key_averages().table(
             sort_by="cuda_time_total" if use_cuda else "cpu_time_total",
-            row_limit=50
+            row_limit=rows
         ))
     print(f"PyTorch profile saved to {filename}")
 
@@ -101,7 +101,9 @@ def profile_function(func, *args, use_cuda=False, profile_memory=False, **kwargs
     with init_torch_profiler(use_cuda=use_cuda, profile_memory=profile_memory) as prof:
         with record_function(func.__name__):
             result = func(*args, **kwargs)
-    
+
+    dist.barrier()
+
     return result, prof
 
 
