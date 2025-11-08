@@ -33,26 +33,28 @@ def basic_alg_correctness_test(
     expected_values = test_tensor.values() * size
 
     if rank == 0:
-        print(f"\n=== Test: basic_sparse_allreduce correctness ===")
+        print(f"\n=== Test: {fn.__name__} correctness ===")
         print(f"Original values: {test_tensor.values()}")
         print(f"Result values: {result.values()}")
         print(f"Expected values: {expected_values}")
 
-        # Check if values match (within tolerance)
-        if torch.allclose(result.values(), expected_values, rtol=1e-4):
-            print("✓ Test PASSED: Values match expected result")
-        else:
-            print("✗ Test FAILED: Values do not match")
-            print(f"Difference: {(result.values() - expected_values).abs()}")
+    # Check if values match (within tolerance)
+    if torch.allclose(result.values(), expected_values, rtol=1e-4):
+        print(f"{rank}: ✓ Test PASSED: Values match expected result")
+    else:
+        print(f"{rank}: ✗ Test FAILED: Values do not match")
+        print(f"Difference: {(result.values() - expected_values).abs()}")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Sparse All-Reduce Example')
+        description='Sparse All-Reduce Tests for Distributed Processes')
 
     parser.add_argument('--backend', type=str, default='nccl',
                         choices=['nccl', 'gloo'],
                         help='Distributed backend (default: nccl)')
+    parser.add_argument('--alg', type=str, default='basic',
+                        choices=['gloo', 'basic', 'ring'],)
 
     args = parser.parse_args()
 
@@ -99,9 +101,15 @@ def main():
     n_gpus = torch.cuda.device_count()
     print(f"Number of GPUs: {n_gpus} on host {hostname}")
 
+    function = {
+        'gloo': gloo_sparse_allreduce,
+        'basic': basic_sparse_allreduce,
+        'ring': ring_allreduce
+    }.get(args.alg, basic_sparse_allreduce)
+
     basic_alg_correctness_test(
         rank, world_size, test_tensor, device,
-        fn=basic_sparse_allreduce
+        fn=function
     )
 
     dist.destroy_process_group()
