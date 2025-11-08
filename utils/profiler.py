@@ -3,6 +3,9 @@ import pstats
 import io
 import os
 
+import torch
+from torch.profiler import profile, ProfilerActivity, record_function
+
 """
 This module will provide functions to profile the performance
 of the algorithms.
@@ -35,6 +38,70 @@ def stop_profiler(profiler: cProfile.Profile, filename: str):
     else:
         # Create new stats file
         profiler.dump_stats(filename)
+
+
+def init_torch_profiler(use_cuda=False, profile_memory=False):
+    """
+    Initialize PyTorch profiler with options for CPU/CUDA profiling.
+
+    @param use_cuda: If True, profile CUDA operations
+    @param profile_memory: If True, profile memory usage
+
+    @return: torch.profiler.profile context manager
+    
+    Example:
+        with init_torch_profiler(use_cuda=True) as prof:
+            # your code here
+            model(input)
+    """
+    activities = [ProfilerActivity.CPU]
+    if use_cuda and torch.cuda.is_available():
+        activities.append(ProfilerActivity.CUDA)
+    
+    return profile(
+        activities=activities,
+        record_shapes=True,
+        profile_memory=profile_memory,
+        with_stack=True
+    )
+
+
+def save_torch_profile(prof, filename="torch_profile.txt"):
+    """
+    Save PyTorch profiler results to a file.
+
+    @param prof: PyTorch profiler object
+    @param filename: Output filename
+    """
+    # Save as text
+    with open(filename, 'w') as f:
+        f.write(prof.key_averages().table(
+            sort_by="cpu_time_total", 
+            row_limit=50
+        ))
+    print(f"PyTorch profile saved to {filename}")
+
+
+def profile_function(func, *args, use_cuda=False, profile_memory=False, **kwargs):
+    """
+    Profile a single function call using PyTorch profiler.
+    
+    @param func: Function to profile
+    @param args: Positional arguments for the function
+    @param use_cuda: If True, profile CUDA operations
+    @param profile_memory: If True, profile memory usage
+    @param kwargs: Keyword arguments for the function
+
+    @return: Tuple of (function result, profiler object)
+
+    Example:
+        result, prof = profile_function(my_allreduce, rank, size, tensor, use_cuda=True)
+        save_torch_profile(prof, "allreduce_profile.json")
+    """
+    with init_torch_profiler(use_cuda=use_cuda, profile_memory=profile_memory) as prof:
+        result = func(*args, **kwargs)
+    
+    return result, prof
 
 
 if __name__ == "__main__":
