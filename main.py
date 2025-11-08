@@ -4,6 +4,7 @@ import os
 import torch
 import torch.distributed as dist
 from src.sparse_allreduce_algorithms import *
+from utils.profiler import *
 
 def ptp(rank, size):
     # group = dist.new_group([0, 1])
@@ -26,6 +27,8 @@ def main():
     parser.add_argument('--backend', type=str, default='nccl',
                         choices=['nccl', 'gloo'],
                         help='Distributed backend (default: nccl)')
+    parser.add_argument('--alg', type=str, default='basic',
+                        choices=['gloo', 'basic', 'ring'],)
 
     args = parser.parse_args()
 
@@ -36,6 +39,12 @@ def main():
     # NOTE: We can specify the master address, port, and world size
     # using environment variables (in slurm script)
     # -----------------------------------------------------------
+    function = {
+        'gloo': gloo_sparse_allreduce,
+        'basic': basic_sparse_allreduce,
+        'ring': ring_allreduce,
+    }.get(args.alg, basic_sparse_allreduce)
+
     rank = int(os.environ.get('SLURM_PROCID', 0))
     world_size = int(os.environ.get('SLURM_NTASKS', 1))
     local_rank = int(os.environ.get('SLURM_LOCALID', 0))
@@ -65,9 +74,24 @@ def main():
     send = sparse_tensor.clone()
     recv = sparse_tensor.clone()
 
-    result = basic_sparse_allreduce(rank, world_size, send, recv, device)
+    # result = basic_sparse_allreduce(rank, world_size, send, recv, device)
+    result, profiler = profile_function(
+        function,
+        rank,
+        world_size,
+        send,
+        recv,
+        device=device,
+        use_cuda=(device.type == 'cuda'),
+        profile_memory=True
+    )
 
     print(f'Rank {rank} reduced tensor: {result}')
+
+    print(profiler.key_averages())
+    
+
+    # save_torch_profile(profiler, f"ring_allreduce_profile_rank_{rank}.json")
 
     # Basically MPI finalize
     dist.destroy_process_group()
