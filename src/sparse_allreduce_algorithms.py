@@ -8,6 +8,13 @@ designed around PyTorch's sparse tensors and distributed API.
 NOTE: All of these implementations do not average the reduced
 tensor. This is intended to be done during the training step in SGD,
 rather than in the all-reduce itself (see Ok-Topk paper as a reference).
+
+All functions must follow the same signature:
+def algorithm_name(
+    rank: int, size: int,
+    send: torch.sparse_coo_tensor, recv: torch.sparse_coo_tensor
+    device='cpu'
+) -> torch.sparse_coo_tensor:
 """
 
 def generate_random_sparse_tensor(size, num_nonzero):
@@ -17,23 +24,22 @@ def generate_random_sparse_tensor(size, num_nonzero):
     return torch.sparse_coo_tensor(indices, values, size).coalesce()
 
 
-def gloo_sparse_allreduce(rank, size, device):
+def gloo_sparse_allreduce(rank, size, 
+    send_buf: torch.sparse_coo_tensor,
+    recv_buf: torch.sparse_coo_tensor = None,
+    device='cpu'):
     """
-    Built in "Sparse All-Reduce" example. (Only for CPU tensors with Gloo)
+    Built in "Sparse All-Reduce" example. (Only for CPU tensors with Gloo).
     """
-    group = dist.new_group([0, 1])
-    tensor_size = (100, 100)
-    num_nonzero = 10
+    dist.all_reduce(send_buf, op=dist.ReduceOp.SUM)
 
-    # Create sparse COO tensor
-    tensor = generate_random_sparse_tensor(tensor_size, num_nonzero).to(device)
-
-    dist.all_reduce(tensor, op=dist.ReduceOp.SUM, group=group)
+    return send_buf.coalesce()
 
 
 def basic_sparse_allreduce(
     rank, size,
-    sparse_tensor: torch.sparse_coo_tensor, recv_buff: torch.sparse_coo_tensor = None,
+    sparse_tensor: torch.sparse_coo_tensor,
+    recv_buff: torch.sparse_coo_tensor = None,
     device='cpu'):
     """
     This function implements a basic sparse all-reduce using point-to-point
@@ -133,21 +139,11 @@ def basic_sparse_allreduce(
     ).coalesce()
 
 
-def ring_allreduce(rank, size, send: torch.sparse_coo_tensor, recv: torch.sparse_coo_tensor):
-    """
-    Ring All-Reduce implementation for sparse COO tensors.
-    
-    @param rank: The rank of the current process.
-    @param size: The total number of processes.
-    @param send: The sparse tensor to be sent.
-    @param recv: The sparse tensor to be received.
-        This will hold the final reduced result.
-    """
+def ring_allreduce(rank, size,
+    send: torch.sparse_coo_tensor, recv: torch.sparse_coo_tensor,
+    device='cpu'):
     indices_send_buff = send.indices().clone()
     values_send_buff = send.values().clone()
-
-    indices_recv_buff = recv.indices().clone()
-    values_recv_buff = recv.values().clone()
 
     reduced_tensor = send.clone()
 
@@ -156,38 +152,147 @@ def ring_allreduce(rank, size, send: torch.sparse_coo_tensor, recv: torch.sparse
 
     for i in range(size - 1):
         if i % 2 == 0:
-            indices_send_req = dist.isend(indices_send_buff, right)
-            values_send_req = dist.isend(values_send_buff, right)
-
-            dist.recv(indices_recv_buff, left)
-            dist.recv(values_recv_buff, left)
-
-            tmp = torch.sparse_coo_tensor(
-                indices_recv_buff,
-                values_recv_buff,
-                size=reduced_tensor.size()
-            ).coalesce()
-
-            reduced_tensor += tmp
-            reduced_tensor = reduced_tensor.coalesce()
-
+            send_indices = indices_send_buff
+            send_values = values_send_buff
         else:
-            indices_send_req = dist.isend(indices_recv_buff, right)
-            values_send_req = dist.isend(values_recv_buff, right)
-            dist.recv(indices_send_buff, left)
-            dist.recv(values_send_buff, left)
+            send_indices = indices_recv_buff
+            send_values = values_recv_buff
 
-            tmp = torch.sparse_coo_tensor(
-                indices_send_buff,
-                values_send_buff,
-                size=reduced_tensor.size()
-            ).coalesce()
+        # PHASE 1: Exchange sizes
+        nnz_send = torch.tensor([send_indices.shape[1]],
+                                dtype=torch.int64, device=device)
+        nnz_recv = torch.zeros(1, dtype=torch.int64, device=device)
 
-            reduced_tensor += tmp
-            reduced_tensor = reduced_tensor.coalesce()
+        nnz_send_req = dist.isend(nnz_send, dst=right)
+        nnz_recv_req = dist.irecv(nnz_recv, src=left)
 
+        nnz_recv_req.wait()
+        nnz_send_req.wait()
+
+        # PHASE 2: Allocate buffers before posting recv
+        recv_nnz = int(nnz_recv.item())
+        indices_recv_buff = torch.zeros(
+            (2, recv_nnz), dtype=torch.int64, device=device)
+        values_recv_buff = torch.zeros(
+            recv_nnz, dtype=torch.float32, device=device)
+
+        # PHASE 3: Exchange data with correct buffers
+        indices_send_req = dist.isend(send_indices, dst=right)
+        values_send_req = dist.isend(send_values, dst=right)
+
+        indices_recv_req = dist.irecv(indices_recv_buff, src=left)
+        values_recv_req = dist.irecv(values_recv_buff, src=left)
+
+        indices_recv_req.wait()
+        values_recv_req.wait()
         indices_send_req.wait()
         values_send_req.wait()
 
-    # copy to recv tensor
+        # Reduce
+        tmp = torch.sparse_coo_tensor(
+            indices_recv_buff,
+            values_recv_buff,
+            size=reduced_tensor.size(),
+            device=device
+        ).coalesce()
+
+        reduced_tensor += tmp
+        reduced_tensor = reduced_tensor.coalesce()
+
+    return reduced_tensor
+
+
+
+def ring_allreduce_chunks(rank, size,
+    send: torch.sparse_coo_tensor,
+    recv: torch.sparse_coo_tensor,
+    device: torch.device='cpu'):
+    """
+    This implementation uses scatter-reduce from
+    - https://andrew.gibiansky.com/blog/machine-learning/baidu-allreduce/
+
+    The size of a chunk is nnz / world_size. Cases like this are where
+    load balancing could be useful.
+    """
+    split_size = send._nnz() // size
+    # Split the indices and values into chunks (then lists so they can be modified)
+    # indices need to be split along dim=1 to maintain the 2D shape
+    # Convert tuples to lists so we can modify elements
+    indices_send_buff = list(torch.chunk(send.indices().clone(), split_size, dim=1))
+    values_send_buff = list(torch.chunk(send.values().clone(), split_size))
+
+    indices_recv_buff = list(torch.chunk(recv.indices().clone(), split_size, dim=1))
+    values_recv_buff = list(torch.chunk(recv.values().clone(), split_size))
+
+    reduced_tensor = send.clone()
+
+    left = ((rank - 1) + size) % size
+    right = (rank + 1) % size
+    chunk_idx = rank
+
+    # scatter-reduce phase
+    for i in range(size - 1):
+        # send the chunk to the right rank
+        indices_send_req = dist.isend(
+            indices_send_buff[chunk_idx].contiguous(),
+            dst=right)
+        values_send_req = dist.isend(
+            values_send_buff[chunk_idx].contiguous(),
+            dst=right)
+
+        # receive a chunk from the left rank
+        dist.recv(indices_recv_buff[chunk_idx].contiguous(), src=left)
+        dist.recv(values_recv_buff[chunk_idx].contiguous(), src=left)
+
+        # wait for sends to complete before performing reduction
+        indices_send_req.wait()
+        values_send_req.wait()
+
+        # reconstruct the sparse tensor chunk
+        tmp = torch.sparse_coo_tensor(
+            indices_recv_buff[chunk_idx],
+            values_recv_buff[chunk_idx],
+            size=reduced_tensor.size(),
+            device=device
+        ).coalesce()
+        # I think we can get away without coalesce here since
+        tmp2 = torch.sparse_coo_tensor(
+            indices_send_buff[chunk_idx],
+            values_send_buff[chunk_idx],
+            size=reduced_tensor.size(),
+            device=device
+        ).coalesce()
+        # perform the reduction on the received chunk
+        tmp2 += tmp
+        tmp2 = tmp2.coalesce()
+
+        print(f"Rank {rank} reduced chunk {chunk_idx} at iteration {i}")
+        print(f"Rank {rank} tmp2 size {tmp2._nnz()}")
+        
+        indices_send_buff[chunk_idx] = tmp2.indices()
+        values_send_buff[chunk_idx] = tmp2.values()
+
+    # all-gather phase
+    chunk_idx = rank + 1 % size
+    for i in range(size - 1): 
+        # send the chunk to the right rank
+        indices_send_req = dist.isend(
+            indices_send_buff[chunk_idx].contiguous(),
+            dst=right)
+        values_send_req = dist.isend(
+            values_send_buff[chunk_idx].contiguous(),
+            dst=right)
+
+        # receive a chunk from the left rank
+        dist.recv(indices_recv_buff[chunk_idx].contiguous(), src=left)
+        dist.recv(values_recv_buff[chunk_idx].contiguous(), src=left)
+
+        # update chunk index
+        chunk_idx = (chunk_idx - 1 + size) % size
+
+        # wait for sends to complete before next iteration
+        indices_send_req.wait()
+        values_send_req.wait()
+
+
     return reduced_tensor
