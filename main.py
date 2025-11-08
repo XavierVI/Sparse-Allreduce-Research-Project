@@ -1,6 +1,7 @@
 import argparse
 import socket
 import os
+import time
 import torch
 import torch.distributed as dist
 from src.sparse_allreduce_algorithms import *
@@ -33,6 +34,8 @@ def main():
                         help='Size of the tensor (default: 100,000,000)')
     parser.add_argument('--sparsity', type=int, default=99,
                         help='Sparsity percentage (num of zero elements / total elements) (default: 99)')
+    parser.add_argument('--profile', action='store_true',
+                        help='Enable PyTorch profiler (disables timer)')
 
     args = parser.parse_args()
 
@@ -91,24 +94,51 @@ def main():
 
 
     # result = basic_sparse_allreduce(rank, world_size, send, recv, device)
-    result, profiler = profile_function(
-        function,
-        rank,
-        world_size,
-        send,
-        recv,
-        device=device,
-        use_cuda=(device.type == 'cuda'),
-        profile_memory=True
-    )
 
-    print(f'Rank {rank} reduced tensor: {result}')
+    if args.profile:
+        result, profiler = profile_function(
+            function,
+            rank,
+            world_size,
+            send,
+            recv,
+            device=device,
+            use_cuda=(device.type == 'cuda'),
+            profile_memory=True
+        )
 
-    print(profiler.key_averages())
+        # print(f'Rank {rank} reduced tensor: {result}')
+
+        save_torch_profile(profiler, use_cuda=(device.type == 'cuda'),
+            filename=f"sparse_allreduce_profile_rank_{rank}_{device.type}_world-size_{world_size}.txt")
     
+    elif device.type == 'cuda': # use CUDA events for timing
+        
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
 
-    save_torch_profile(profiler, use_cuda=(device.type == 'cuda'),
-        filename=f"sparse_allreduce_profile_rank_{rank}_{device.type}_world-size_{world_size}.txt")
+        start.record()
+        
+        for _ in range(1000):
+            _ = function(rank, world_size, send, recv, device=device)
+            torch.cuda.synchronize()
+            # dist.barrier()
+        
+        end.record()
+        torch.cuda.synchronize()
+        elapsed_time = start.elapsed_time(end) / 1000
+        print(f"Rank {rank} elapsed time (CUDA): {elapsed_time} ms")
+
+    else: # use CPU timer
+
+        start = time.perf_counter()
+
+        for _ in range(1000):
+            _ = function(rank, world_size, send, recv, device=device)
+
+        end = time.perf_counter()
+        elapsed_time = (end - start) # also in ms
+        print(f"Rank {rank} elapsed time (CPU): {elapsed_time} ms")
 
     # Basically MPI finalize
     dist.destroy_process_group()
