@@ -6,6 +6,7 @@ import torch
 import torch.distributed as dist
 from src.sparse_allreduce_algorithms import *
 from utils.profiler import *
+import numpy as np
 
 def ptp(rank, size):
     # group = dist.new_group([0, 1])
@@ -19,6 +20,84 @@ def ptp(rank, size):
     else:
         dist.send(recv_tensor, dst=0)
         print(f'Rank {rank} received tensor: {recv_tensor}')
+
+
+def save_data_to_csv(timings, world_size, device, function_name):
+    # save rewards data to a CSV file using numpy
+    # appends new data if file exists
+    os.makedirs("data", exist_ok=True)
+    filename = f"data/{function_name}_timings_{device.type}.csv"
+    exists = os.path.exists(filename)
+
+    # append world size to each timing entry
+    data = np.array([[world_size, t] for t in timings])
+
+    with open(filename, 'a') as f:
+        if not exists:
+            # write header once
+            np.savetxt(f, data, delimiter=',', header='world_size,timing',
+                       comments='', fmt='%d,%.6f')
+        else:
+            # just append rows (no header)
+            np.savetxt(f, data, delimiter=',', comments='', fmt='%d,%.6f')
+    
+    print(f"Saved rewards to {filename}")
+
+
+def cpu_benchmark(rank, world_size, sparse_tensor, function, device):
+    timings = []
+
+    # Warm-up runs
+    for _ in range(10):
+        function(rank, world_size, sparse_tensor, device=device)
+
+    dist.barrier()
+
+    for _ in range(25):
+        start = time.perf_counter()
+        _ = function(rank, world_size, sparse_tensor, device=device)
+        end = time.perf_counter()
+        
+        elapsed_time = (end - start) * 1000  # convert to ms
+        max_time = torch.tensor([elapsed_time])
+        
+        dist.all_reduce(max_time, op=dist.ReduceOp.MAX)
+        
+        timings.append(max_time.item())
+
+    if rank == 0:
+        save_data_to_csv(timings, world_size, device, function.__name__)
+
+
+def cuda_benchmark(rank, world_size, sparse_tensor, function, device):
+    timings = []  # values are in ms
+
+    # Warm-up runs
+    for _ in range(10):
+        function(rank, world_size, sparse_tensor, device=device)
+
+    
+    torch.cuda.synchronize()
+    dist.barrier()
+
+    for _ in range(25):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+
+        start.record()
+        _ = function(rank, world_size, sparse_tensor, device=device)
+        end.record()
+
+        torch.cuda.synchronize()
+
+        # get the largest time among all ranks
+        max_time = torch.tensor([start.elapsed_time(end)], device=device)
+        dist.all_reduce(max_time, op=dist.ReduceOp.MAX)
+        
+        timings.append(max_time.item())
+
+    if rank == 0:
+        save_data_to_csv(timings, world_size, device, function.__name__)
 
 
 def main():
@@ -82,16 +161,6 @@ def main():
         int(args.size * ((100 - args.sparsity) / 100))
     ).to(device)
 
-    # Warm-up runs
-    for _ in range(10):
-        function(rank, world_size, sparse_tensor, device=device)
-        if device.type == 'cuda':
-            torch.cuda.synchronize()
-        dist.barrier()
-
-
-    # result = basic_sparse_allreduce(rank, world_size, send, recv, device)
-
     if args.profile:
         result, profiler = profile_function(
             function,
@@ -103,38 +172,14 @@ def main():
             profile_memory=True
         )
 
-        # print(f'Rank {rank} reduced tensor: {result}')
-
         save_torch_profile(profiler, use_cuda=(device.type == 'cuda'),
             filename=f"{function.__name__}_profile_rank_{rank}_{device.type}_world-size_{world_size}.txt")
     
-    elif device.type == 'cuda': # use CUDA events for timing
-        
-        start = torch.cuda.Event(enable_timing=True)
-        end = torch.cuda.Event(enable_timing=True)
+    elif device.type == 'cuda':
+        cuda_benchmark(rank, world_size, sparse_tensor, function, device) 
 
-        start.record()
-        
-        for _ in range(1000):
-            _ = function(rank, world_size, sparse_tensor, device=device)
-            torch.cuda.synchronize()
-            # dist.barrier()
-        
-        end.record()
-        torch.cuda.synchronize()
-        elapsed_time = start.elapsed_time(end) / 1000
-        print(f"Rank {rank} elapsed time (CUDA): {elapsed_time} ms")
-
-    else: # use CPU timer
-
-        start = time.perf_counter()
-
-        for _ in range(1000):
-            _ = function(rank, world_size, sparse_tensor, device=device)
-
-        end = time.perf_counter()
-        elapsed_time = (end - start) # also in ms
-        print(f"Rank {rank} elapsed time (CPU): {elapsed_time} ms")
+    else:
+        cpu_benchmark(rank, world_size, sparse_tensor, function, device)
 
     # Basically MPI finalize
     dist.destroy_process_group()
