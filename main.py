@@ -110,7 +110,7 @@ def main():
         # print(f'Rank {rank} reduced tensor: {result}')
 
         save_torch_profile(profiler, use_cuda=(device.type == 'cuda'),
-            filename=f"sparse_allreduce_profile_rank_{rank}_{device.type}_world-size_{world_size}.txt")
+            filename=f"{function.__name__}_profile_rank_{rank}_{device.type}_world-size_{world_size}.txt")
     
     elif device.type == 'cuda': # use CUDA events for timing
         
