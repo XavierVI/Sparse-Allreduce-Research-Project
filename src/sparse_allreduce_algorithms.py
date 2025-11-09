@@ -140,6 +140,8 @@ def ring_allreduce(rank, size,
     device='cpu'):
     """
     Ring All-Reduce implementation for sparse COO tensors.
+
+    NOTE: This implementation does not work if the world size is 2.
     
     @param rank: The rank of the current process.
     @param size: The total number of processes.
@@ -188,11 +190,11 @@ def ring_allreduce(rank, size,
 
         else:
             if rank == 0:
-                dist.send(indices_recv_buff, right)
-                dist.send(values_recv_buff, right)
-
                 dist.recv(indices_send_buff, left)
                 dist.recv(values_send_buff, left)
+                
+                dist.send(indices_recv_buff, right)
+                dist.send(values_recv_buff, right)
             else:
                 dist.send(indices_recv_buff, right)
                 dist.send(values_recv_buff, right)
