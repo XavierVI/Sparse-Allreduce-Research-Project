@@ -139,7 +139,12 @@ def ring_allreduce(rank, size,
     sparse_tensor: torch.sparse_coo_tensor,
     device='cpu'):
     """
-    Ring All-Reduce implementation for sparse COO tensors.
+    Ring All-Reduce implementation for sparse COO tensors. This algorithm
+    performs a ring-based all-reduce by sending its local copy of the sparse tensor
+    to the right neighbor and receiving from the left neighbor.
+
+    We do not need to communicate nnz values, because we only have to accumulate
+    what we receive into a local buffer.
 
     NOTE: This implementation does not work if the world size is 2.
     
@@ -192,7 +197,7 @@ def ring_allreduce(rank, size,
             if rank == 0:
                 dist.recv(indices_send_buff, left)
                 dist.recv(values_send_buff, left)
-                
+
                 dist.send(indices_recv_buff, right)
                 dist.send(values_recv_buff, right)
             else:
@@ -226,142 +231,142 @@ def ring_allreduce_chunks(rank, size,
     The size of a chunk is nnz / world_size. Cases like this are where
     load balancing could be useful.
     """
-    split_size = sparse_tensor._nnz() // size
-    # Split the indices and values into chunks (then lists so they can be modified)
-    # indices need to be split along dim=1 to maintain the 2D shape
-    # Convert tuples to lists so we can modify elements
-    indices_send_buff = list(torch.chunk(sparse_tensor.indices().clone(), split_size, dim=1))
-    values_send_buff = list(torch.chunk(sparse_tensor.values().clone(), split_size))
-    print(f"Rank {rank} split into {len(indices_send_buff)} chunks of size ~{split_size}")
-    print(f"Rank {rank} split into {len(values_send_buff)} chunks of size ~{split_size}")
+    indices_buff = list(torch.chunk(sparse_tensor.indices().clone(), size, dim=1))
+    values_buff = list(torch.chunk(sparse_tensor.values().clone(), size))
 
-    indices_recv_buff = list(torch.chunk(sparse_tensor.indices().clone(), split_size, dim=1))
-    values_recv_buff = list(torch.chunk(sparse_tensor.values().clone(), split_size))
-
-    reduced_tensor = sparse_tensor.clone()
+    # make all chunks contiguous
+    for i in range(size):
+        indices_buff[i] = indices_buff[i].contiguous()
+        values_buff[i] = values_buff[i].contiguous()
 
     left = ((rank - 1) + size) % size
     right = (rank + 1) % size
-    chunk_idx = rank
-
-    # scatter-reduce phase
+    
+    send_chunk_idx = rank
+    recv_chunk_idx = left
+    # ============== reduce-scatter phase ==============
     for i in range(size - 1):
-        # STEP 1: Exchange nnz sizes with left/right neighbors
-        print(f"Rank {rank} scatter-reduce iteration {i}, chunk_idx {chunk_idx}; {len(indices_send_buff)}")
-        nnz_send = torch.tensor([indices_send_buff[chunk_idx].shape[1]],
-                                 dtype=torch.int64, device=device)
-        nnz_recv = torch.zeros(1, dtype=torch.int64, device=device)
-
-        if left != rank:
-            nnz_send_req = dist.isend(nnz_send, dst=right)
-
-        if right != rank:
-            nnz_recv_req = dist.irecv(nnz_recv, src=left)
-
-        nnz_recv_req.wait()
-        nnz_send_req.wait()
-
-        # Allocate recv buffers based on received sizes
-        # if needed
-        recv_nnz = int(nnz_recv.item())
-        if recv_nnz > values_recv_buff[chunk_idx].shape[0]:
-            indices_recv_buff[chunk_idx] = torch.zeros(
-                (2, recv_nnz), dtype=torch.int64, device=device)
-            
-            values_recv_buff[chunk_idx] = torch.zeros(
-                recv_nnz, dtype=torch.float32, device=device)
-
-        # STEP 2: Exchange data
-        indices_send_req = dist.isend(
-            indices_send_buff[chunk_idx].contiguous(),
-            dst=right)
-        values_send_req = dist.isend(
-            values_send_buff[chunk_idx].contiguous(),
-            dst=right)
-
-        # receive a chunk from the left rank
-        dist.recv(indices_recv_buff[chunk_idx].contiguous(), src=left)
-        dist.recv(values_recv_buff[chunk_idx].contiguous(), src=left)
-
-        # wait for sends to complete before performing reduction
-        indices_send_req.wait()
-        values_send_req.wait()
-
-        # STEP 3: Perform reduction
-        # reconstruct the sparse tensor chunk
-        tmp = torch.sparse_coo_tensor(
-            indices_recv_buff[chunk_idx],
-            values_recv_buff[chunk_idx],
-            size=reduced_tensor.size(),
-            device=device
-        ).coalesce()
-        
-        tmp2 = torch.sparse_coo_tensor(
-            indices_send_buff[chunk_idx],
-            values_send_buff[chunk_idx],
-            size=reduced_tensor.size(),
-            device=device
-        ).coalesce()
-        # perform the reduction on the received chunk
-        tmp2 += tmp
-        tmp2 = tmp2.coalesce()
-        
-        # update the send buffers with the reduced chunk
-        indices_send_buff[chunk_idx] = tmp2.indices()
-        values_send_buff[chunk_idx] = tmp2.values()
-
-        chunk_idx = (chunk_idx - 1 + size) % size
-
-    # all-gather phase
-    chunk_idx = rank + 1 % size
-    for i in range(size - 1):
-        # STEP 1: Exchange nnz sizes with left/right neighbors
-        nnz_send = torch.tensor([indices_send_buff[chunk_idx].shape[1]],
+        # STEP 1: Exchange nnz size with left/right neighbors
+        nnz_send = torch.tensor([values_buff[send_chunk_idx].shape[0]],
                                 dtype=torch.int64, device=device)
         nnz_recv = torch.zeros(1, dtype=torch.int64, device=device)
 
-        nnz_send_req = dist.isend(nnz_send, dst=right)
-        nnz_recv_req = dist.irecv(nnz_recv, src=left)
+        if rank == 0:
+            dist.recv(nnz_recv, src=left)
+            dist.send(nnz_send, dst=right)
 
-        nnz_recv_req.wait()
-        nnz_send_req.wait()
+        else:
+            dist.send(nnz_send, dst=right)
+            dist.recv(nnz_recv, src=left)
 
         # Allocate recv buffers based on received sizes
-        # if needed
-        recv_nnz = int(nnz_recv.item())
-        if recv_nnz > values_recv_buff[chunk_idx].shape[0]:
-            indices_recv_buff[chunk_idx] = torch.zeros(
-                (2, recv_nnz), dtype=torch.int64, device=device)
+        expected_nnz = int(nnz_recv.item())
+        indices_recv_buff = torch.zeros(
+            (2, expected_nnz), dtype=torch.int64, device=device)
 
-            values_recv_buff[chunk_idx] = torch.zeros(
-                recv_nnz, dtype=torch.float32, device=device)
+        values_recv_buff = torch.zeros(
+            expected_nnz, dtype=torch.float32, device=device)
 
-        # send the chunk to the right rank
-        indices_send_req = dist.isend(
-            indices_send_buff[chunk_idx].contiguous(),
-            dst=right)
-        values_send_req = dist.isend(
-            values_send_buff[chunk_idx].contiguous(),
-            dst=right)
+        # STEP 2: Send/recv the chunks
+        if rank == 0:
+            dist.recv(indices_recv_buff, src=left)
+            dist.recv(values_recv_buff, src=left)
 
-        # receive a chunk from the left rank
-        dist.recv(indices_recv_buff[chunk_idx].contiguous(), src=left)
-        dist.recv(values_recv_buff[chunk_idx].contiguous(), src=left)
+            dist.send(indices_buff[send_chunk_idx], dst=right)
+            dist.send(values_buff[send_chunk_idx], dst=right)
 
-        # update chunk index
-        chunk_idx = (chunk_idx - 1 + size) % size
+        else:
+            dist.send(indices_buff[send_chunk_idx], dst=right)
+            dist.send(values_buff[send_chunk_idx], dst=right)
 
-        # wait for sends to complete before next iteration
-        indices_send_req.wait()
-        values_send_req.wait()
+            dist.recv(indices_recv_buff, src=left)
+            dist.recv(values_recv_buff, src=left)
 
-    # reconstruct the sparse tensor chunk and place in reduced tensor
-    reduced_indices = torch.cat(indices_recv_buff, dim=1)
-    reduced_values = torch.cat(values_recv_buff, dim=0)
+        # STEP 3: Perform reduction on received chunk
+        received_chunk = torch.sparse_coo_tensor(
+            indices_recv_buff,
+            values_recv_buff,
+            size=sparse_tensor.size(),
+            device=device
+        ).coalesce()
+        
+        curr_chunk = torch.sparse_coo_tensor(
+            indices_buff[recv_chunk_idx],
+            values_buff[recv_chunk_idx],
+            size=sparse_tensor.size(),
+            device=device
+        ).coalesce()
+        # perform the reduction on the received chunk
+        curr_chunk += received_chunk
+        curr_chunk = curr_chunk.coalesce()
+        
+        # update the buffers with the reduced chunk
+        indices_buff[recv_chunk_idx] = curr_chunk.indices()
+        values_buff[recv_chunk_idx] = curr_chunk.values()
+
+        # make them contiguous again
+        indices_buff[recv_chunk_idx] = indices_buff[recv_chunk_idx].contiguous()
+        values_buff[recv_chunk_idx] = values_buff[recv_chunk_idx].contiguous()
+
+        # go to the next chunk (iterate backwards)
+        send_chunk_idx = (send_chunk_idx - 1 + size) % size
+        recv_chunk_idx = (recv_chunk_idx - 1 + size) % size
+
+
+    # ============== all-gather phase ==============
+    send_chunk_idx = right
+    recv_chunk_idx = rank
+    for i in range(size - 1):
+        # STEP 1: Exchange nnz size with left/right neighbors
+        nnz_send = torch.tensor([values_buff[send_chunk_idx].shape[0]],
+                                dtype=torch.int64, device=device)
+        nnz_recv = torch.zeros(1, dtype=torch.int64, device=device)
+
+        if rank == 0:
+            dist.recv(nnz_recv, src=left)
+            dist.send(nnz_send, dst=right)
+
+        else:
+            dist.send(nnz_send, dst=right)
+            dist.recv(nnz_recv, src=left)
+
+        # Allocate recv buffers based on received sizes
+        expected_nnz = int(nnz_recv.item())
+        indices_recv_buff = torch.zeros(
+            (2, expected_nnz), dtype=torch.int64, device=device)
+
+        values_recv_buff = torch.zeros(
+            expected_nnz, dtype=torch.float32, device=device)
+
+        # STEP 2: Send/recv the chunks
+        if rank == 0:
+            dist.recv(indices_recv_buff, src=left)
+            dist.recv(values_recv_buff, src=left)
+
+            dist.send(indices_buff[send_chunk_idx], dst=right)
+            dist.send(values_buff[send_chunk_idx], dst=right)
+        else:
+            dist.send(indices_buff[send_chunk_idx], dst=right)
+            dist.send(values_buff[send_chunk_idx], dst=right)
+
+            dist.recv(indices_recv_buff, src=left)
+            dist.recv(values_recv_buff, src=left)
+
+        # Update send buffer with received chunk (propagate for next iteration)
+        indices_buff[recv_chunk_idx] = indices_recv_buff
+        values_buff[recv_chunk_idx] = values_recv_buff
+
+        # update chunk indices
+        send_chunk_idx = (send_chunk_idx - 1 + size) % size
+        recv_chunk_idx = (recv_chunk_idx - 1 + size) % size
+
+    # reconstruct the sparse tensor from the send buffers (which now contain all reduced chunks)
+    reduced_indices = torch.cat(indices_buff, dim=1)
+    reduced_values = torch.cat(values_buff)
     reduced_tensor = torch.sparse_coo_tensor(
         reduced_indices,
         reduced_values,
-        size=reduced_tensor.size(),
+        size=sparse_tensor.size(),
         device=device
     ).coalesce()
 
