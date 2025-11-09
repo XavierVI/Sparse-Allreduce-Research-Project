@@ -88,7 +88,8 @@ def main():
         backend=args.backend,
         init_method='env://',
         world_size=world_size,
-        rank=rank
+        rank=rank,
+        device_id=device if device.type == 'cuda' else None
     )
 
     print(f'Rank {rank} using device {device} on host {hostname}')

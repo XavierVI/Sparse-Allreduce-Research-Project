@@ -169,7 +169,7 @@ if __name__ == "__main__":
     function = {
         'gloo': gloo_sparse_allreduce,
         'basic': basic_sparse_allreduce,
-        'ring': ring_allreduce
+        'ring': ring_allreduce,
     }.get(args.alg, basic_sparse_allreduce)
 
     print("Running sparse allreduce algorithm tests...\n")
@@ -179,7 +179,7 @@ if __name__ == "__main__":
     
     # Test 1: Correctness with 2 processes
     print("=" * 60)
-    run_test(test_basic_sparse_allreduce_correctness, 2, test_tensor, function)
+    run_test(test_basic_sparse_allreduce_correctness, 8, test_tensor, function)
     
     # Test 2: Sparsity preservation (may be used in the future)
     # print("\n" + "=" * 60)
@@ -187,7 +187,7 @@ if __name__ == "__main__":
     
     # Test 3: Different values per rank
     print("\n" + "=" * 60)
-    run_test(test_sparse_allreduce_different_values, 2, function)
+    run_test(test_sparse_allreduce_different_values, 8, function)
     
     # Test 4: Identity test (single process)
     # print("\n" + "=" * 60)
