@@ -164,12 +164,13 @@ if __name__ == "__main__":
     
     # NOTE: setting backend is not necessary here
     parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'ring', 'opt_ring'],)
+                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring'],)
     args = parser.parse_args()
 
     function = {
         'gloo': gloo_sparse_allreduce,
         'basic': basic_sparse_allreduce,
+        'gather': gather_sparse_allreduce,
         'ring': ring_allreduce,
         'opt_ring': ring_allreduce_chunks
     }.get(args.alg, basic_sparse_allreduce)
