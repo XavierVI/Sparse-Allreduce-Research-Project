@@ -73,10 +73,11 @@ def main():
 
     # Manually create a small test tensor
     indices = torch.tensor([
-        [6, 17, 61, 88, 81,  1, 95, 39, 10, 53],
-        [57,  3, 64, 41, 62, 37,  5, 14, 30, 80]
+        [6, 17, 61, 88, 81,  1, 95, 39, 10, 53, 22, 33, 44, 55, 66, 77],
+        [57,  3, 64, 41, 62, 37,  5, 14, 30, 80, 11, 22, 33, 44, 55, 66]
     ])
-    values = torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0])
+    values = torch.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0,
+                            9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0])
 
     test_tensor = torch.sparse_coo_tensor(
         indices,
@@ -100,7 +101,8 @@ def main():
     function = {
         'gloo': gloo_sparse_allreduce,
         'basic': basic_sparse_allreduce,
-        'ring': ring_allreduce
+        'ring': ring_allreduce,
+        'opt_ring': ring_allreduce_chunks
     }.get(args.alg, basic_sparse_allreduce)
 
     basic_alg_correctness_test(
