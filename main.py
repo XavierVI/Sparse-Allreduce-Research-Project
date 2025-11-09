@@ -82,12 +82,9 @@ def main():
         int(args.size * ((100 - args.sparsity) / 100))
     ).to(device)
 
-    send = sparse_tensor.clone()
-    recv = sparse_tensor.clone()
-
     # Warm-up runs
     for _ in range(10):
-        function(rank, world_size, send, recv, device=device)
+        function(rank, world_size, sparse_tensor, device=device)
         if device.type == 'cuda':
             torch.cuda.synchronize()
         dist.barrier()
@@ -100,8 +97,7 @@ def main():
             function,
             rank,
             world_size,
-            send,
-            recv,
+            sparse_tensor,
             device=device,
             use_cuda=(device.type == 'cuda'),
             profile_memory=True
@@ -120,7 +116,7 @@ def main():
         start.record()
         
         for _ in range(1000):
-            _ = function(rank, world_size, send, recv, device=device)
+            _ = function(rank, world_size, sparse_tensor, device=device)
             torch.cuda.synchronize()
             # dist.barrier()
         
@@ -134,7 +130,7 @@ def main():
         start = time.perf_counter()
 
         for _ in range(1000):
-            _ = function(rank, world_size, send, recv, device=device)
+            _ = function(rank, world_size, sparse_tensor, device=device)
 
         end = time.perf_counter()
         elapsed_time = (end - start) # also in ms

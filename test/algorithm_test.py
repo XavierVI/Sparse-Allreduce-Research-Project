@@ -25,10 +25,8 @@ def test_basic_sparse_allreduce_correctness(
     sparse_tensor = test_tensor.clone()
     
     # Perform allreduce
-    send_buff = sparse_tensor.clone()
-    recv_buff = sparse_tensor.clone()
-    result = fn(rank, size, send_buff, recv_buff)
-    
+    result = fn(rank, size, sparse_tensor)
+
     # Expected result: sum of all ranks' tensors
     # Since all ranks have the same tensor, expected = tensor * size
     expected_values = test_tensor.values() * size
@@ -38,6 +36,7 @@ def test_basic_sparse_allreduce_correctness(
         print(f"Original values: {test_tensor.values()}")
         print(f"Result values: {result.values()}")
         print(f"Expected values: {expected_values}")
+        print(f"Result shape : {result.values().shape} vs. expected shape: {expected_values.shape} ")
         
         # Check if values match (within tolerance)
         if torch.allclose(result.values(), expected_values, rtol=1e-4):
@@ -88,13 +87,11 @@ def test_sparse_allreduce_different_values(rank, size, fn=basic_sparse_allreduce
     dist.init_process_group('gloo', rank=rank, world_size=size)
     
     # Create tensor with same indices but different values per rank
-    indices = torch.tensor([[0, 1, 2], [0, 1, 2]], dtype=torch.int64)
-    values = torch.ones(3, dtype=torch.float32) * (rank + 1)  # rank 0: [1,1,1], rank 1: [2,2,2]
-    sparse_tensor = torch.sparse_coo_tensor(indices, values, (10, 10)).coalesce()
+    indices = torch.tensor([[0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5, 6, 7]], dtype=torch.int64)
+    values = torch.ones(8, dtype=torch.float32) * (rank + 1)  # rank 0: [1,1,1,...], rank 1: [2,2,2,...]
+    sparse_tensor = torch.sparse_coo_tensor(indices, values, (16, 16)).coalesce()
     
-    send_buff = sparse_tensor.clone()
-    recv_buff = sparse_tensor.clone()
-    result = fn(rank, size, send_buff, recv_buff)
+    result = fn(rank, size, sparse_tensor)
     
     if rank == 0:
         print(f"\n=== Test: different values per rank ===")
@@ -103,7 +100,7 @@ def test_sparse_allreduce_different_values(rank, size, fn=basic_sparse_allreduce
         # rank 0 has [1,1,1], rank 1 has [2,2,2]
         # sum = [3,3,3]
         expected_sum = sum(range(1, size + 1))
-        expected_values = torch.ones(3) * expected_sum
+        expected_values = torch.ones(8) * expected_sum
         
         print(f"Result values: {result.values()}")
         print(f"Expected values: {expected_values}")
@@ -129,7 +126,7 @@ def test_sparse_allreduce_identity(rank, size):
     
     dist.init_process_group('gloo', rank=rank, world_size=size)
     
-    sparse_tensor = generate_random_sparse_tensor((10, 10), 5)
+    sparse_tensor = generate_random_sparse_tensor((1024, 1024), 8)
     original_values = sparse_tensor.values().clone()
     
     result = basic_sparse_allreduce(rank, size, sparse_tensor)
@@ -167,23 +164,24 @@ if __name__ == "__main__":
     
     # NOTE: setting backend is not necessary here
     parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'ring'],)
+                        choices=['gloo', 'basic', 'ring', 'opt_ring'],)
     args = parser.parse_args()
 
     function = {
         'gloo': gloo_sparse_allreduce,
         'basic': basic_sparse_allreduce,
-        'ring': ring_allreduce
+        'ring': ring_allreduce,
+        'opt_ring': ring_allreduce_chunks
     }.get(args.alg, basic_sparse_allreduce)
 
     print("Running sparse allreduce algorithm tests...\n")
     
     # Create a test tensor to share across tests
-    test_tensor = generate_random_sparse_tensor((100, 100), 10)
+    test_tensor = generate_random_sparse_tensor((1024, 1024), 8)
     
     # Test 1: Correctness with 2 processes
     print("=" * 60)
-    run_test(test_basic_sparse_allreduce_correctness, 2, test_tensor, function)
+    run_test(test_basic_sparse_allreduce_correctness, 4, test_tensor, function)
     
     # Test 2: Sparsity preservation (may be used in the future)
     # print("\n" + "=" * 60)
@@ -191,7 +189,7 @@ if __name__ == "__main__":
     
     # Test 3: Different values per rank
     print("\n" + "=" * 60)
-    run_test(test_sparse_allreduce_different_values, 2, function)
+    run_test(test_sparse_allreduce_different_values, 4, function)
     
     # Test 4: Identity test (single process)
     # print("\n" + "=" * 60)
