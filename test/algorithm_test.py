@@ -25,10 +25,8 @@ def test_basic_sparse_allreduce_correctness(
     sparse_tensor = test_tensor.clone()
     
     # Perform allreduce
-    send_buff = sparse_tensor.clone()
-    recv_buff = sparse_tensor.clone()
-    result = fn(rank, size, send_buff, recv_buff)
-    
+    result = fn(rank, size, sparse_tensor)
+
     # Expected result: sum of all ranks' tensors
     # Since all ranks have the same tensor, expected = tensor * size
     expected_values = test_tensor.values() * size
@@ -92,9 +90,7 @@ def test_sparse_allreduce_different_values(rank, size, fn=basic_sparse_allreduce
     values = torch.ones(3, dtype=torch.float32) * (rank + 1)  # rank 0: [1,1,1], rank 1: [2,2,2]
     sparse_tensor = torch.sparse_coo_tensor(indices, values, (10, 10)).coalesce()
     
-    send_buff = sparse_tensor.clone()
-    recv_buff = sparse_tensor.clone()
-    result = fn(rank, size, send_buff, recv_buff)
+    result = fn(rank, size, sparse_tensor)
     
     if rank == 0:
         print(f"\n=== Test: different values per rank ===")

@@ -14,19 +14,14 @@ such as on Easley.
 
 
 def basic_alg_correctness_test(
-    rank, size, test_tensor, device, fn=basic_sparse_allreduce):
+    rank, size, test_tensor: torch.sparse_coo_tensor, device, fn=basic_sparse_allreduce):
     """
     Test that basic_sparse_allreduce produces correct sum across ranks.
     Each rank gets the same tensor, 
     so the result should be tensor * size.
     """
-    # Clone the test tensor for this rank
-    sparse_tensor = test_tensor.clone()
 
-    # Perform allreduce
-    send_buff = sparse_tensor.clone()
-    recv_buff = sparse_tensor.clone()
-    result = fn(rank, size, send_buff, recv_buff, device=device)
+    result = fn(rank, size, test_tensor, device=device)
 
     # Expected result: sum of all ranks' tensors
     # Since all ranks have the same tensor, expected = tensor * size

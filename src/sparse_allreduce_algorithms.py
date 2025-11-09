@@ -12,7 +12,7 @@ rather than in the all-reduce itself (see Ok-Topk paper as a reference).
 All functions must follow the same signature:
 def algorithm_name(
     rank: int, size: int,
-    send: torch.sparse_coo_tensor, recv: torch.sparse_coo_tensor
+    sparse_tensor: torch.sparse_coo_tensor,
     device='cpu'
 ) -> torch.sparse_coo_tensor:
 """
@@ -26,7 +26,6 @@ def generate_random_sparse_tensor(size, num_nonzero):
 
 def gloo_sparse_allreduce(rank, size, 
     send_buf: torch.sparse_coo_tensor,
-    recv_buf: torch.sparse_coo_tensor = None,
     device='cpu'):
     """
     Built in "Sparse All-Reduce" example. (Only for CPU tensors with Gloo).
@@ -38,9 +37,7 @@ def gloo_sparse_allreduce(rank, size,
 
 def basic_sparse_allreduce(
     rank, size,
-    sparse_tensor: torch.sparse_coo_tensor,
-    recv_buff: torch.sparse_coo_tensor = None,
-    device='cpu'):
+    sparse_tensor: torch.sparse_coo_tensor, device='cpu'):
     """
     This function implements a basic sparse all-reduce using point-to-point
     communication. It gathers sparse tensors from all ranks to rank 0, performs
@@ -140,7 +137,7 @@ def basic_sparse_allreduce(
 
 
 def ring_allreduce(rank, size,
-    send: torch.sparse_coo_tensor, recv: torch.sparse_coo_tensor,
+    send: torch.sparse_coo_tensor,
     device='cpu'):
     indices_send_buff = send.indices().clone()
     values_send_buff = send.values().clone()
@@ -204,8 +201,7 @@ def ring_allreduce(rank, size,
 
 
 def ring_allreduce_chunks(rank, size,
-    send: torch.sparse_coo_tensor,
-    recv: torch.sparse_coo_tensor,
+    sparse_tensor: torch.sparse_coo_tensor,
     device: torch.device='cpu'):
     """
     This implementation uses scatter-reduce from
@@ -214,17 +210,17 @@ def ring_allreduce_chunks(rank, size,
     The size of a chunk is nnz / world_size. Cases like this are where
     load balancing could be useful.
     """
-    split_size = send._nnz() // size
+    split_size = sparse_tensor._nnz() // size
     # Split the indices and values into chunks (then lists so they can be modified)
     # indices need to be split along dim=1 to maintain the 2D shape
     # Convert tuples to lists so we can modify elements
-    indices_send_buff = list(torch.chunk(send.indices().clone(), split_size, dim=1))
-    values_send_buff = list(torch.chunk(send.values().clone(), split_size))
+    indices_send_buff = list(torch.chunk(sparse_tensor.indices().clone(), split_size, dim=1))
+    values_send_buff = list(torch.chunk(sparse_tensor.values().clone(), split_size))
 
-    indices_recv_buff = list(torch.chunk(recv.indices().clone(), split_size, dim=1))
-    values_recv_buff = list(torch.chunk(recv.values().clone(), split_size))
+    indices_recv_buff = list(torch.chunk(sparse_tensor.indices().clone(), split_size, dim=1))
+    values_recv_buff = list(torch.chunk(sparse_tensor.values().clone(), split_size))
 
-    reduced_tensor = send.clone()
+    reduced_tensor = sparse_tensor.clone()
 
     left = ((rank - 1) + size) % size
     right = (rank + 1) % size
