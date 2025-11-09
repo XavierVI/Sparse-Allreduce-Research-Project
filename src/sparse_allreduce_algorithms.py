@@ -9,12 +9,16 @@ NOTE: All of these implementations do not average the reduced
 tensor. This is intended to be done during the training step in SGD,
 rather than in the all-reduce itself (see Ok-Topk paper as a reference).
 
+We also assume that all ranks initially have sparse tensors
+of the same shape (and nnz).
+
 All functions must follow the same signature:
 def algorithm_name(
     rank: int, size: int,
     sparse_tensor: torch.sparse_coo_tensor,
     device='cpu'
 ) -> torch.sparse_coo_tensor:
+
 """
 
 def generate_random_sparse_tensor(size, num_nonzero):
@@ -133,6 +137,92 @@ def basic_sparse_allreduce(
         size=sparse_tensor.size(),
         device=device
     ).coalesce()
+
+
+def gather_sparse_allreduce(
+    rank, size,
+    sparse_tensor: torch.sparse_coo_tensor,
+    device='cpu'):
+    """
+    All-Gather based All-Reduce implementation for sparse COO tensors. This algorithm
+    gathers sparse tensors from all ranks to all ranks, and then performs the reduction locally.
+
+    @param rank: The rank of the current process.
+    @param size: The total number of processes.
+    @param sparse_tensor: The sparse tensor to be sent.
+    @param device: The device to perform the operations on.
+    @return : The reduced sparse tensor.
+    """
+    indices_list = [
+        torch.zeros_like(sparse_tensor.indices(), device=device)
+        for _ in range(size)
+    ]
+    values_list = [
+        torch.zeros_like(sparse_tensor.values(), device=device)
+        for _ in range(size)
+    ]
+    indices_buff = None
+    values_buff = None
+    reduced_tensor = None
+
+    # Gather all sparse tensors to rank 0
+    if rank == 0:
+        dist.gather(sparse_tensor.indices(), gather_list=indices_list, dst=0)
+        dist.gather(sparse_tensor.values(), gather_list=values_list, dst=0)
+    else:
+        dist.gather(sparse_tensor.indices(), dst=0)
+        dist.gather(sparse_tensor.values(), dst=0)
+
+
+    # Perform reduction on rank 0
+    if rank == 0:
+        reduced_tensor = torch.sparse_coo_tensor(
+            indices_list[0],
+            values_list[0],
+            size=sparse_tensor.size(),
+            device=device
+        ).coalesce()
+
+        for r in range(1, size):
+            tmp = torch.sparse_coo_tensor(
+                indices_list[r],
+                values_list[r],
+                size=sparse_tensor.size(),
+                device=device
+            ).coalesce()
+
+            reduced_tensor += tmp
+            reduced_tensor = reduced_tensor.coalesce()
+
+    # Broadcast reduced tensor to all ranks
+    # First, broadcast the nnz so all ranks can allocate buffers
+    if rank == 0:
+        nnz_buff = torch.tensor([reduced_tensor._nnz()], dtype=torch.int64, device=device)
+    else:
+        nnz_buff = torch.zeros(1, dtype=torch.int64, device=device)
+    
+    dist.broadcast(nnz_buff, src=0)
+    
+    if rank == 0:
+        indices_buff = reduced_tensor.indices()
+        values_buff = reduced_tensor.values()
+    else:
+        indices_buff = torch.zeros((2, nnz_buff[0]), dtype=torch.int64, device=device)
+        values_buff = torch.zeros(nnz_buff[0], dtype=torch.float32, device=device)
+    
+    dist.broadcast(indices_buff, src=0)
+    dist.broadcast(values_buff, src=0)
+    
+    # Reconstruct the sparse tensor on non-rank-0 processes
+    if rank != 0:
+        reduced_tensor = torch.sparse_coo_tensor(
+            indices_buff,
+            values_buff,
+            size=sparse_tensor.size(),
+            device=device
+        ).coalesce()
+
+    return reduced_tensor
 
 
 def ring_allreduce(rank, size,
