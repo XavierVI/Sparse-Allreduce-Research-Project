@@ -461,3 +461,142 @@ def ring_allreduce_chunks(rank, size,
     ).coalesce()
 
     return reduced_tensor
+
+
+def topk_allreduce(rank, size,
+    sparse_tensor: torch.sparse_coo_tensor,
+    k: int = None,
+    device='cpu'):
+    """
+    TopK All-Reduce implementation for sparse COO tensors. This algorithm
+    compresses the sparse tensor by selecting only the top-k elements by absolute
+    value before performing all-reduce. This reduces communication volume at the
+    cost of some gradient information.
+    
+    If k is None or greater than nnz, all elements are kept (no compression).
+    
+    This is useful for communication-efficient distributed training where
+    gradient sparsification is acceptable.
+    
+    @param rank: The rank of the current process.
+    @param size: The total number of processes.
+    @param sparse_tensor: The sparse tensor to be reduced.
+    @param k: Number of top elements to keep (by absolute value). If None, keeps all.
+    @param device: The device to perform the operations on.
+    @return: The reduced sparse tensor (sum of top-k from all ranks).
+    """
+    # Get current nnz
+    current_nnz = sparse_tensor._nnz()
+    
+    # If k is not specified or k >= current_nnz, keep all elements
+    if k is None or k >= current_nnz:
+        k = current_nnz
+    
+    # Select top-k elements by absolute value
+    values = sparse_tensor.values()
+    indices = sparse_tensor.indices()
+    
+    # Get top-k indices based on absolute values
+    abs_values = torch.abs(values)
+    topk_values, topk_idx = torch.topk(abs_values, k=min(k, current_nnz))
+    
+    # Extract the top-k values and their indices
+    selected_values = values[topk_idx]
+    selected_indices = indices[:, topk_idx]
+    
+    # Create compressed sparse tensor
+    compressed_tensor = torch.sparse_coo_tensor(
+        selected_indices,
+        selected_values,
+        size=sparse_tensor.size(),
+        device=device
+    ).coalesce()
+    
+    # Now perform all-reduce on the compressed tensor
+    # Using a gather-reduce-broadcast approach
+    
+    # Step 1: Gather the nnz from all ranks to determine buffer sizes
+    nnz_local = torch.tensor([compressed_tensor._nnz()], dtype=torch.int64, device=device)
+    
+    if rank == 0:
+        nnz_list = [torch.zeros(1, dtype=torch.int64, device=device) for _ in range(size)]
+        dist.gather(nnz_local, gather_list=nnz_list, dst=0)
+        nnz_values = [int(n.item()) for n in nnz_list]
+    else:
+        dist.gather(nnz_local, dst=0)
+        nnz_values = None
+    
+    # Step 2: Gather compressed tensors to rank 0
+    if rank == 0:
+        # Prepare buffers for receiving
+        indices_list = []
+        values_list = []
+        
+        for r in range(size):
+            if r == 0:
+                indices_list.append(compressed_tensor.indices())
+                values_list.append(compressed_tensor.values())
+            else:
+                # Receive from rank r
+                recv_indices = torch.zeros((2, nnz_values[r]), dtype=torch.int64, device=device)
+                recv_values = torch.zeros(nnz_values[r], dtype=torch.float32, device=device)
+                
+                dist.recv(recv_indices, src=r)
+                dist.recv(recv_values, src=r)
+                
+                indices_list.append(recv_indices)
+                values_list.append(recv_values)
+        
+        # Perform reduction on rank 0
+        reduced_tensor = torch.sparse_coo_tensor(
+            indices_list[0],
+            values_list[0],
+            size=sparse_tensor.size(),
+            device=device
+        ).coalesce()
+        
+        for r in range(1, size):
+            tmp = torch.sparse_coo_tensor(
+                indices_list[r],
+                values_list[r],
+                size=sparse_tensor.size(),
+                device=device
+            ).coalesce()
+            
+            reduced_tensor += tmp
+            reduced_tensor = reduced_tensor.coalesce()
+    
+    else:
+        # Send compressed tensor to rank 0
+        dist.send(compressed_tensor.indices(), dst=0)
+        dist.send(compressed_tensor.values(), dst=0)
+        reduced_tensor = None
+    
+    # Step 3: Broadcast the reduced tensor back to all ranks
+    if rank == 0:
+        nnz_buff = torch.tensor([reduced_tensor._nnz()], dtype=torch.int64, device=device)
+    else:
+        nnz_buff = torch.zeros(1, dtype=torch.int64, device=device)
+    
+    dist.broadcast(nnz_buff, src=0)
+    
+    if rank == 0:
+        indices_buff = reduced_tensor.indices()
+        values_buff = reduced_tensor.values()
+    else:
+        indices_buff = torch.zeros((2, nnz_buff[0]), dtype=torch.int64, device=device)
+        values_buff = torch.zeros(nnz_buff[0], dtype=torch.float32, device=device)
+    
+    dist.broadcast(indices_buff, src=0)
+    dist.broadcast(values_buff, src=0)
+    
+    # Reconstruct the sparse tensor on non-rank-0 processes
+    if rank != 0:
+        reduced_tensor = torch.sparse_coo_tensor(
+            indices_buff,
+            values_buff,
+            size=sparse_tensor.size(),
+            device=device
+        ).coalesce()
+    
+    return reduced_tensor
