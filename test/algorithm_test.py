@@ -164,7 +164,7 @@ if __name__ == "__main__":
     
     # NOTE: setting backend is not necessary here
     parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring'],)
+                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk'],)
     args = parser.parse_args()
 
     function = {
@@ -172,7 +172,8 @@ if __name__ == "__main__":
         'basic': basic_sparse_allreduce,
         'gather': gather_sparse_allreduce,
         'ring': ring_allreduce,
-        'opt_ring': ring_allreduce_chunks
+        'opt_ring': ring_allreduce_chunks,
+        'topk': topk_allreduce,
     }.get(args.alg, basic_sparse_allreduce)
 
     print("Running sparse allreduce algorithm tests...\n")

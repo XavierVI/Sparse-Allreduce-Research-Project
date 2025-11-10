@@ -49,7 +49,7 @@ def main():
                         choices=['nccl', 'gloo'],
                         help='Distributed backend (default: nccl)')
     parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring'],)
+                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk'],)
 
     args = parser.parse_args()
 
@@ -103,7 +103,8 @@ def main():
         'basic': basic_sparse_allreduce,
         'gather': gather_sparse_allreduce,
         'ring': ring_allreduce,
-        'opt_ring': ring_allreduce_chunks
+        'opt_ring': ring_allreduce_chunks,
+        'topk': topk_allreduce
     }.get(args.alg, basic_sparse_allreduce)
 
     basic_alg_correctness_test(

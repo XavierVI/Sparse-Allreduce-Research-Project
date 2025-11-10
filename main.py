@@ -108,7 +108,7 @@ def main():
                         choices=['nccl', 'gloo'],
                         help='Distributed backend (default: nccl)')
     parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring'],)
+                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'ok'],)
     parser.add_argument('--size', type=int, default=100_000_000,
                         help='Size of the tensor (default: 100,000,000)')
     parser.add_argument('--sparsity', type=int, default=99,
@@ -131,6 +131,7 @@ def main():
         'gather': gather_sparse_allreduce,
         'ring': ring_allreduce,
         'opt_ring': ring_allreduce_chunks,
+        'ok': topk_allreduce,
     }.get(args.alg, basic_sparse_allreduce)
 
     rank = int(os.environ.get('SLURM_PROCID', 0))
