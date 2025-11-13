@@ -3,8 +3,8 @@ import socket
 import os
 import torch
 import torch.distributed as dist
-from src.sparse_allreduce_algorithms import *
-
+from sparse_allreduce.sparse_allreduce_algorithms import *
+from sparse_allreduce.utils.args_parser import *
 
 """
 This script is mostly used to test our algorithms in a distributed setting,
@@ -42,16 +42,7 @@ def basic_alg_correctness_test(
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description='Sparse All-Reduce Tests for Distributed Processes')
-
-    parser.add_argument('--backend', type=str, default='nccl',
-                        choices=['nccl', 'gloo'],
-                        help='Distributed backend (default: nccl)')
-    parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk'],)
-
-    args = parser.parse_args()
+    args = Args(description="Distibuted Sparse Allreduce Algorithm Correctness Tests")
 
     # -----------------------------------------------------------
     #
@@ -98,14 +89,7 @@ def main():
     n_gpus = torch.cuda.device_count()
     print(f"Number of GPUs: {n_gpus} on host {hostname}")
 
-    function = {
-        'gloo': gloo_sparse_allreduce,
-        'basic': basic_sparse_allreduce,
-        'gather': gather_sparse_allreduce,
-        'ring': ring_allreduce,
-        'opt_ring': ring_allreduce_chunks,
-        'topk': topk_allreduce
-    }.get(args.alg, basic_sparse_allreduce)
+    function = args.get_sparse_allreduce_function()
 
     basic_alg_correctness_test(
         rank, world_size, test_tensor, device,

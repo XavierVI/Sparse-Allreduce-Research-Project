@@ -1,12 +1,15 @@
-import argparse
 import socket
 import os
 import time
 import torch
 import torch.distributed as dist
-from src.sparse_allreduce_algorithms import *
-from utils.profiler import *
+from sparse_allreduce.sparse_allreduce_algorithms import *
+from sparse_allreduce.utils.profiler import *
+from sparse_allreduce.utils.args_parser import *
+
 import numpy as np
+import sys
+
 
 def ptp(rank, size):
     # group = dist.new_group([0, 1])
@@ -101,22 +104,10 @@ def cuda_benchmark(rank, world_size, sparse_tensor, function, device):
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description='Sparse All-Reduce Example')
-
-    parser.add_argument('--backend', type=str, default='nccl',
-                        choices=['nccl', 'gloo'],
-                        help='Distributed backend (default: nccl)')
-    parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'ok'],)
-    parser.add_argument('--size', type=int, default=100_000_000,
-                        help='Size of the tensor (default: 100,000,000)')
-    parser.add_argument('--sparsity', type=int, default=99,
-                        help='Sparsity percentage (num of zero elements / total elements) (default: 99)')
-    parser.add_argument('--profile', action='store_true',
-                        help='Enable PyTorch profiler (disables timer)')
-
-    args = parser.parse_args()
+    # add modules to path
+    sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '.')))
+    
+    args = Args(description='Sparse All-Reduce Benchmarking')
 
     # -----------------------------------------------------------
     #
@@ -125,14 +116,7 @@ def main():
     # NOTE: We can specify the master address, port, and world size
     # using environment variables (in slurm script)
     # -----------------------------------------------------------
-    function = {
-        'gloo': gloo_sparse_allreduce,
-        'basic': basic_sparse_allreduce,
-        'gather': gather_sparse_allreduce,
-        'ring': ring_allreduce,
-        'opt_ring': ring_allreduce_chunks,
-        'ok': topk_allreduce,
-    }.get(args.alg, basic_sparse_allreduce)
+    function = args.get_sparse_allreduce_function()
 
     rank = int(os.environ.get('SLURM_PROCID', 0))
     world_size = int(os.environ.get('SLURM_NTASKS', 1))

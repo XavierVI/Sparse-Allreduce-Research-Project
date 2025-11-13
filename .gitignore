@@ -6,5 +6,10 @@ __pycache__/
 *.prof
 *.png
 *.out
-*.txt
 *.csv
+*.cpp
+*.cu
+*.egg-info/
+build/
+.venv
+*data/

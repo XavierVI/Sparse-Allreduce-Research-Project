@@ -1,0 +1,33 @@
+import argparse
+from sparse_allreduce.sparse_allreduce_algorithms import *
+
+class Args:
+    def __init__(self, description=''):
+        parser = argparse.ArgumentParser(
+            description=description)
+
+        parser.add_argument('--backend', type=str, default='nccl',
+                            choices=['nccl', 'gloo'],
+                            help='Distributed backend (default: nccl)')
+        parser.add_argument('--alg', type=str, default='basic',
+                            choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'ok'],)
+        parser.add_argument('--size', type=int, default=100_000_000,
+                            help='Size of the tensor (default: 100,000,000)')
+        parser.add_argument('--sparsity', type=int, default=99,
+                            help='Sparsity percentage (num of zero elements / total elements) (default: 99)')
+        parser.add_argument('--profile', action='store_true',
+                            help='Enable PyTorch profiler (disables timer)')
+
+        self.args = parser.parse_args()
+
+    def get_sparse_allreduce_function(self):
+        function = {
+            'gloo': gloo_sparse_allreduce,
+            'basic': basic_sparse_allreduce,
+            'gather': gather_sparse_allreduce,
+            'ring': ring_allreduce,
+            'opt_ring': ring_allreduce_chunks,
+            'topk': topk_allreduce,
+        }.get(self.args.alg, basic_sparse_allreduce)
+        
+        return function

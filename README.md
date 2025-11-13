@@ -1,0 +1,17 @@
+## Install
+
+If you have your own version of PyTorch, just run the following in the project root directory.
+
+```bash
+pip install -e .
+```
+
+If you don't have PyTorch, you can install it using the following.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+pip install -e .
+```

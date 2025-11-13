@@ -1,11 +1,10 @@
-import sys
-import os
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import os
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
-from sparse_allreduce import *
+from sparse_allreduce.sparse_allreduce_algorithms import *
+from sparse_allreduce.utils.args_parser import *
 
 
 def test_basic_sparse_allreduce_correctness(
@@ -158,23 +157,9 @@ def run_test(test_fn, world_size, *args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description='Sparse All-Reduce Test for Local Machine')
+    args = Args('local algorithm test')
 
-    
-    # NOTE: setting backend is not necessary here
-    parser.add_argument('--alg', type=str, default='basic',
-                        choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk'],)
-    args = parser.parse_args()
-
-    function = {
-        'gloo': gloo_sparse_allreduce,
-        'basic': basic_sparse_allreduce,
-        'gather': gather_sparse_allreduce,
-        'ring': ring_allreduce,
-        'opt_ring': ring_allreduce_chunks,
-        'topk': topk_allreduce,
-    }.get(args.alg, basic_sparse_allreduce)
+    function = args.get_sparse_allreduce_function()
 
     print("Running sparse allreduce algorithm tests...\n")
     
