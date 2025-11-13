@@ -8,7 +8,6 @@ from sparse_allreduce.utils.profiler import *
 from sparse_allreduce.utils.args_parser import *
 
 import numpy as np
-import sys
 
 
 def ptp(rank, size):
@@ -104,9 +103,6 @@ def cuda_benchmark(rank, world_size, sparse_tensor, function, device):
 
 
 def main():
-    # add modules to path
-    sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '.')))
-    
     args = Args(description='Sparse All-Reduce Benchmarking')
 
     # -----------------------------------------------------------
@@ -138,8 +134,9 @@ def main():
     
     print(f'Rank {rank} using device {device} on host {hostname}')
     
-    n_gpus = torch.cuda.device_count()
-    print(f"Number of GPUs: {n_gpus} on host {hostname}")
+    if device.type == 'cuda':
+        n_gpus = torch.cuda.device_count()
+        print(f"Number of GPUs: {n_gpus} on host {hostname}")
 
     #### Create a random sparse tensor
     # by default, the tensor will be will be
@@ -171,7 +168,7 @@ def main():
     # Basically MPI finalize
     dist.destroy_process_group()
 
-    print("All processes have completed.")
+    print(f"{rank} completed successfully.")
 
 
 if __name__ == "__main__":
