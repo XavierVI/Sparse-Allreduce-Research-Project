@@ -19,6 +19,11 @@ class Args:
                             help='Enable PyTorch profiler (disables timer)')
 
         self.args = parser.parse_args()
+        self.backend = self.args.backend
+        self.alg = self.args.alg
+        self.size = self.args.size
+        self.sparsity = self.args.sparsity
+        self.profile = self.args.profile
 
     def get_sparse_allreduce_function(self):
         function = {
