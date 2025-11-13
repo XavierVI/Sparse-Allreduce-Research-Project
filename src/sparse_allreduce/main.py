@@ -120,11 +120,14 @@ def main():
 
     hostname = socket.gethostname()
 
-    local_rank = rank % torch.cuda.device_count()
-    device = torch.device(f'cuda:{local_rank}'
-                          if args.backend == 'nccl' and torch.cuda.is_available()
-                          else 'cpu')
+    if torch.cuda.is_available():
+        local_rank = rank % torch.cuda.device_count()
+        device = torch.device(f'cuda:{local_rank}')
 
+    else:
+        device = torch.device('cpu')
+        
+    
     dist.init_process_group(
         backend=args.backend,
         init_method='env://',
