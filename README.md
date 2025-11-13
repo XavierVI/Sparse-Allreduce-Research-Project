@@ -32,3 +32,11 @@ To run the algorithm test, just run
 ```bash
 sbatch submit-gpu.sbatch <algorithm-name>
 ```
+
+The algorithm names are:
+- gloo
+- basic: this was only used for testing communication
+- gather
+- ring
+- opt_ring
+- topk

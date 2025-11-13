@@ -10,7 +10,7 @@ class Args:
                             choices=['nccl', 'gloo'],
                             help='Distributed backend (default: nccl)')
         parser.add_argument('--alg', type=str, default='basic',
-                            choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'ok'],)
+                            choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk'],)
         parser.add_argument('--size', type=int, default=100_000_000,
                             help='Size of the tensor (default: 100,000,000)')
         parser.add_argument('--sparsity', type=int, default=99,
