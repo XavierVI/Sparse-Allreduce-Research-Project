@@ -4,7 +4,7 @@
 #SBATCH --nodes=2
 #SBATCH --ntasks-per-node=2
 #SBATCH --time=00:10:00
-#SBATCH --partition=l40s
+#SBATCH --partition=scavenger
 #SBATCH --gpus-per-node=2
 
 
@@ -33,4 +33,4 @@ echo "Tasks per Node: $SLURM_NTASKS_PER_NODE"
 echo "==================================================="
 
 
-srun python main.py --backend=nccl --alg=$1
+srun python -m sparse_allreduce.main --backend=nccl --alg=$1
