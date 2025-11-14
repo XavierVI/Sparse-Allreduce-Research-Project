@@ -1,11 +1,14 @@
 #!/bin/bash
 #SBATCH --job-name=sparse_allreduce_cuda
-#SBATCH --output=logs/%x.out
-#SBATCH --nodes=2
-#SBATCH --ntasks-per-node=2
+#SBATCH --output=logs/%x_%j.out
+#SBATCH --nodes=3
+#SBATCH --ntasks-per-node=4
+#SBATCH --cpus-per-task=1
 #SBATCH --time=00:10:00
 #SBATCH --partition=scavenger
-#SBATCH --gpus-per-node=2
+#SBATCH --gpus-per-node=4
+#SBATCH --mail-type=ALL
+#SBATCH --mail-user=xbarr@unm.edu
 
 
 source /users/xbarr/python-venvs/pytorch-gpu/bin/activate
@@ -32,5 +35,12 @@ echo "Number of Nodes: $SLURM_NNODES"
 echo "Tasks per Node: $SLURM_NTASKS_PER_NODE"
 echo "==================================================="
 
+FUNCTION=$1
 
-srun python -m sparse_allreduce.main --backend=nccl --alg=$1
+# srun python -m sparse_allreduce.main --backend=nccl --alg=$1
+
+for nnz in 1000 5000 10000 50000 100000 500000 1000000
+do
+  echo "Running benchmark with nnz=$nnz"
+  srun python -m sparse_allreduce.main --backend=nccl --alg=$FUNCTION --nnz=$nnz
+done
