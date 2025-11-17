@@ -36,6 +36,7 @@ class Args:
             'ring': ring_allreduce,
             'opt_ring': ring_allreduce_chunks,
             'topk': topk_allreduce,
+            'dense': dist.all_reduce
         }.get(self.args.alg, basic_sparse_allreduce)
         
         return function
