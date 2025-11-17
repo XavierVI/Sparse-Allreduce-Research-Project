@@ -71,6 +71,31 @@ def cpu_benchmark(rank, world_size, sparse_tensor, function, device, args):
         save_data_to_csv(timings, world_size, device, function.__name__, args)
 
 
+def dense_cpu_benchmark(rank, world_size, dense_tensor, device):
+    timings = []
+
+    # Warm-up runs
+    for _ in range(10):
+        dist.all_reduce(dense_tensor)
+
+    dist.barrier()
+
+    for _ in range(25):
+        start = time.perf_counter()
+        dist.all_reduce(dense_tensor)
+        end = time.perf_counter()
+        
+        elapsed_time = (end - start) * 1000  # convert to ms
+        max_time = torch.tensor([elapsed_time])
+        
+        dist.all_reduce(max_time, op=dist.ReduceOp.MAX)
+        
+        timings.append(max_time.item())
+
+    if rank == 0:
+        save_data_to_csv(timings, world_size, device, 'dense', args)
+
+
 def cuda_benchmark(rank, world_size, sparse_tensor, function, device, args):
     timings = []  # values are in ms
 
@@ -100,6 +125,37 @@ def cuda_benchmark(rank, world_size, sparse_tensor, function, device, args):
 
     if rank == 0:
         save_data_to_csv(timings, world_size, device, function.__name__, args)
+
+
+def dense_cuda_benchmark(rank, world_size, dense_tensor, device):
+    timings = []  # values are in ms
+
+    # Warm-up runs
+    for _ in range(10):
+        dist.all_reduce(dense_tensor)
+
+    
+    torch.cuda.synchronize()
+    dist.barrier()
+
+    for _ in range(25):
+        start = torch.cuda.Event(enable_timing=True)
+        end = torch.cuda.Event(enable_timing=True)
+
+        start.record()
+        dist.all_reduce(dense_tensor)
+        end.record()
+
+        torch.cuda.synchronize()
+
+        # get the largest time among all ranks
+        max_time = torch.tensor([start.elapsed_time(end)], device=device)
+        dist.all_reduce(max_time, op=dist.ReduceOp.MAX)
+        
+        timings.append(max_time.item())
+
+    if rank == 0:
+        save_data_to_csv(timings, world_size, device, 'dense', args)
 
 
 def main():
@@ -164,9 +220,15 @@ def main():
         save_torch_profile(profiler, use_cuda=(device.type == 'cuda'),
             filename=f"{function.__name__}_profile_rank_{rank}_{device.type}_world-size_{world_size}_{args.nnz}.txt")
     
-    elif device.type == 'cuda':
+    elif device.type == 'cuda' and function != dist.all_reduce:
         cuda_benchmark(rank, world_size, sparse_tensor, function, device, args)
 
+    elif device.type == 'cuda' and function == dist.all_reduce:
+        dense_cuda_benchmark(rank, world_size, sparse_tensor, device)
+
+    elif device.type == 'cpu' and function == dist.all_reduce:
+        dense_cpu_benchmark(rank, world_size, sparse_tensor, device)
+    
     else:
         cpu_benchmark(rank, world_size, sparse_tensor, function, device, args)
 
