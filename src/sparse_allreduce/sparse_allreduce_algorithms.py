@@ -314,6 +314,8 @@ def ring_allreduce(rank, size,
             reduced_tensor += tmp
             reduced_tensor = reduced_tensor.coalesce()
 
+    dist.barrier()
+
     # copy to recv tensor
     return reduced_tensor
 
@@ -467,6 +469,8 @@ def ring_allreduce_chunks(rank, size,
         size=sparse_tensor.size(),
         device=device
     ).coalesce()
+
+    dist.barrier()
 
     return reduced_tensor
 
