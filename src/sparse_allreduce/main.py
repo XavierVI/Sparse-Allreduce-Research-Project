@@ -71,7 +71,7 @@ def cpu_benchmark(rank, world_size, sparse_tensor, function, device, args):
         save_data_to_csv(timings, world_size, device, function.__name__, args)
 
 
-def dense_cpu_benchmark(rank, world_size, dense_tensor, device):
+def dense_cpu_benchmark(rank, world_size, dense_tensor, device, args):
     timings = []
 
     # Warm-up runs
@@ -127,7 +127,7 @@ def cuda_benchmark(rank, world_size, sparse_tensor, function, device, args):
         save_data_to_csv(timings, world_size, device, function.__name__, args)
 
 
-def dense_cuda_benchmark(rank, world_size, dense_tensor, device):
+def dense_cuda_benchmark(rank, world_size, dense_tensor, device, args):
     timings = []  # values are in ms
 
     # Warm-up runs
@@ -200,11 +200,17 @@ def main():
         print(f'Rank {rank} using device {device} on host {hostname}')
 
     #### Create a random sparse tensor
-    # by default, the tensor will be will be
-    sparse_tensor = generate_random_sparse_tensor(
-        (args.size, args.size),
-        args.nnz
-    ).to(device)
+    if function == dist.all_reduce:
+        sparse_tensor = generate_random_sparse_tensor(
+            (args.size, args.size),
+            args.nnz
+        ).to(device).to_dense()
+
+    else:
+        sparse_tensor = generate_random_sparse_tensor(
+            (args.size, args.size),
+            args.nnz
+        ).to(device)
 
     if args.profile:
         result, profiler = profile_function(
@@ -224,10 +230,10 @@ def main():
         cuda_benchmark(rank, world_size, sparse_tensor, function, device, args)
 
     elif device.type == 'cuda' and function == dist.all_reduce:
-        dense_cuda_benchmark(rank, world_size, sparse_tensor, device)
+        dense_cuda_benchmark(rank, world_size, sparse_tensor, device, args)
 
     elif device.type == 'cpu' and function == dist.all_reduce:
-        dense_cpu_benchmark(rank, world_size, sparse_tensor, device)
+        dense_cpu_benchmark(rank, world_size, sparse_tensor, device, args)
     
     else:
         cpu_benchmark(rank, world_size, sparse_tensor, function, device, args)
