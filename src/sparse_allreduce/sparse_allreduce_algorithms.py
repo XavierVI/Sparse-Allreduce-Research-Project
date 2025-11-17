@@ -23,7 +23,13 @@ def algorithm_name(
 
 def generate_random_sparse_tensor(size, num_nonzero):
     """Generate a random sparse COO tensor."""
-    indices = torch.randint(0, size[0], (2, num_nonzero))
+    N, M = size
+    total = N * M
+    # sample without replacement
+    flat = torch.randperm(total)[:num_nonzero]
+    i = flat // M
+    j = flat % M
+    indices = torch.stack([i, j])
     values = torch.randn(num_nonzero)
     return torch.sparse_coo_tensor(indices, values, size).coalesce()
 
@@ -222,6 +228,8 @@ def gather_sparse_allreduce(
             device=device
         ).coalesce()
 
+    dist.barrier()
+
     return reduced_tensor
 
 
@@ -305,6 +313,8 @@ def ring_allreduce(rank, size,
 
             reduced_tensor += tmp
             reduced_tensor = reduced_tensor.coalesce()
+
+    dist.barrier()
 
     # copy to recv tensor
     return reduced_tensor
@@ -460,6 +470,8 @@ def ring_allreduce_chunks(rank, size,
         device=device
     ).coalesce()
 
+    dist.barrier()
+
     return reduced_tensor
 
 
@@ -598,5 +610,7 @@ def topk_allreduce(rank, size,
             size=sparse_tensor.size(),
             device=device
         ).coalesce()
+
+    dist.barrier()
     
     return reduced_tensor
