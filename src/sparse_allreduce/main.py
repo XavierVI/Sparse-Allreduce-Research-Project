@@ -176,7 +176,7 @@ def main():
 
     hostname = socket.gethostname()
 
-    if torch.cuda.is_available():
+    if torch.cuda.is_available() and args.backend == 'nccl':
         local_rank = rank % torch.cuda.device_count()
         device = torch.device(f'cuda:{local_rank}')
 
