@@ -183,13 +183,15 @@ def main():
     else:
         device = torch.device('cpu')
         
-    
-    dist.init_process_group(
-        backend=args.backend,
-        init_method='env://',
-        world_size=world_size,
-        rank=rank
-    )
+    if args.backend == 'mpi':
+        dist.init_process_group(backend='mpi')
+    else:
+        dist.init_process_group(
+            backend=args.backend,
+            init_method='env://',
+            world_size=world_size,
+            rank=rank
+        )
 
     if device.type == 'cuda':
         n_gpus = torch.cuda.device_count()

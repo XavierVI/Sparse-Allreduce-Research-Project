@@ -7,7 +7,7 @@ class Args:
             description=description)
 
         parser.add_argument('--backend', type=str, default='nccl',
-                            choices=['nccl', 'gloo'],
+                            choices=['nccl', 'gloo', 'mpi'],
                             help='Distributed backend (default: nccl)')
         parser.add_argument('--alg', type=str, default='basic',
                             choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk', 'dense'],)
