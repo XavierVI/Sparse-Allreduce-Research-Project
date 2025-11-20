@@ -28,20 +28,20 @@ def save_data_to_csv(timings, world_size, device, function_name, args):
     # save rewards data to a CSV file using numpy
     # appends new data if file exists
     os.makedirs("data", exist_ok=True)
-    filename = f"data/{function_name}_timings_device-{device.type}.csv"
+    filename = f"data/{args.alg}_device-{device.type}.csv"
     exists = os.path.exists(filename)
 
     # append world size and nnz to each timing entry
-    data = np.array([[world_size, args.nnz, t] for t in timings])
+    data = np.array([[world_size, args.size, args.nnz, t] for t in timings])
 
     with open(filename, 'a') as f:
         if not exists:
             # write header once
-            np.savetxt(f, data, delimiter=',', header='world_size,nnz,timing',
-                       comments='', fmt='%d,%d,%.6f')
+            np.savetxt(f, data, delimiter=',', header='world_size,size,nnz,timing',
+                       comments='', fmt='%d,%d,%d,%.6f')
         else:
             # just append rows (no header)
-            np.savetxt(f, data, delimiter=',', comments='', fmt='%d,%d,%.6f')
+            np.savetxt(f, data, delimiter=',', comments='', fmt='%d,%d,%d,%.6f')
     
     print(f"Saved rewards to {filename}")
 
