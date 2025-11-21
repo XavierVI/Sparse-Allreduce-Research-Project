@@ -7,10 +7,10 @@ class Args:
             description=description)
 
         parser.add_argument('--backend', type=str, default='nccl',
-                            choices=['nccl', 'gloo'],
+                            choices=['nccl', 'gloo', 'mpi'],
                             help='Distributed backend (default: nccl)')
         parser.add_argument('--alg', type=str, default='basic',
-                            choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk'],)
+                            choices=['gloo', 'basic', 'gather', 'ring', 'opt_ring', 'topk', 'dense'],)
         parser.add_argument('--size', type=int, default=10_000,
                             help='Shape of the sparse tensor (default: 10000)')
         parser.add_argument('--sparsity', type=int, default=99,
