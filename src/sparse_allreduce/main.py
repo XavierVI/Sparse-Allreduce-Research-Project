@@ -28,20 +28,20 @@ def save_data_to_csv(timings, world_size, device, function_name, args):
     # save rewards data to a CSV file using numpy
     # appends new data if file exists
     os.makedirs("data", exist_ok=True)
-    filename = f"data/{function_name}_timings_device-{device.type}.csv"
+    filename = f"data/{args.alg}_device-{device.type}.csv"
     exists = os.path.exists(filename)
 
     # append world size and nnz to each timing entry
-    data = np.array([[world_size, args.nnz, t] for t in timings])
+    data = np.array([[world_size, args.size, args.nnz, t] for t in timings])
 
     with open(filename, 'a') as f:
         if not exists:
             # write header once
-            np.savetxt(f, data, delimiter=',', header='world_size,nnz,timing',
-                       comments='', fmt='%d,%d,%.6f')
+            np.savetxt(f, data, delimiter=',', header='world_size,size,nnz,timing',
+                       comments='', fmt='%d,%d,%d,%.6f')
         else:
             # just append rows (no header)
-            np.savetxt(f, data, delimiter=',', comments='', fmt='%d,%d,%.6f')
+            np.savetxt(f, data, delimiter=',', comments='', fmt='%d,%d,%d,%.6f')
     
     print(f"Saved rewards to {filename}")
 
@@ -71,7 +71,7 @@ def cpu_benchmark(rank, world_size, sparse_tensor, function, device, args):
         save_data_to_csv(timings, world_size, device, function.__name__, args)
 
 
-def dense_cpu_benchmark(rank, world_size, dense_tensor, device):
+def dense_cpu_benchmark(rank, world_size, dense_tensor, device, args):
     timings = []
 
     # Warm-up runs
@@ -127,7 +127,7 @@ def cuda_benchmark(rank, world_size, sparse_tensor, function, device, args):
         save_data_to_csv(timings, world_size, device, function.__name__, args)
 
 
-def dense_cuda_benchmark(rank, world_size, dense_tensor, device):
+def dense_cuda_benchmark(rank, world_size, dense_tensor, device, args):
     timings = []  # values are in ms
 
     # Warm-up runs
@@ -176,20 +176,22 @@ def main():
 
     hostname = socket.gethostname()
 
-    if torch.cuda.is_available():
+    if torch.cuda.is_available() and args.backend == 'nccl':
         local_rank = rank % torch.cuda.device_count()
         device = torch.device(f'cuda:{local_rank}')
 
     else:
         device = torch.device('cpu')
         
-    
-    dist.init_process_group(
-        backend=args.backend,
-        init_method='env://',
-        world_size=world_size,
-        rank=rank
-    )
+    if args.backend == 'mpi':
+        dist.init_process_group(backend='mpi')
+    else:
+        dist.init_process_group(
+            backend=args.backend,
+            init_method='env://',
+            world_size=world_size,
+            rank=rank
+        )
 
     if device.type == 'cuda':
         n_gpus = torch.cuda.device_count()
@@ -200,11 +202,17 @@ def main():
         print(f'Rank {rank} using device {device} on host {hostname}')
 
     #### Create a random sparse tensor
-    # by default, the tensor will be will be
-    sparse_tensor = generate_random_sparse_tensor(
-        (args.size, args.size),
-        args.nnz
-    ).to(device)
+    if function == dist.all_reduce:
+        sparse_tensor = generate_random_sparse_tensor(
+            (args.size, args.size),
+            args.nnz
+        ).to(device).to_dense()
+
+    else:
+        sparse_tensor = generate_random_sparse_tensor(
+            (args.size, args.size),
+            args.nnz
+        ).to(device)
 
     if args.profile:
         result, profiler = profile_function(
@@ -224,10 +232,10 @@ def main():
         cuda_benchmark(rank, world_size, sparse_tensor, function, device, args)
 
     elif device.type == 'cuda' and function == dist.all_reduce:
-        dense_cuda_benchmark(rank, world_size, sparse_tensor, device)
+        dense_cuda_benchmark(rank, world_size, sparse_tensor, device, args)
 
     elif device.type == 'cpu' and function == dist.all_reduce:
-        dense_cpu_benchmark(rank, world_size, sparse_tensor, device)
+        dense_cpu_benchmark(rank, world_size, sparse_tensor, device, args)
     
     else:
         cpu_benchmark(rank, world_size, sparse_tensor, function, device, args)

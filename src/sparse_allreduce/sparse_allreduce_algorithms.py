@@ -216,8 +216,8 @@ def gather_sparse_allreduce(
         indices_buff = torch.zeros((2, nnz_buff[0]), dtype=torch.int64, device=device)
         values_buff = torch.zeros(nnz_buff[0], dtype=torch.float32, device=device)
     
-    dist.broadcast(indices_buff, src=0)
-    dist.broadcast(values_buff, src=0)
+    dist.broadcast(indices_buff.contiguous(), src=0)
+    dist.broadcast(values_buff.contiguous(), src=0)
     
     # Reconstruct the sparse tensor on non-rank-0 processes
     if rank != 0:
